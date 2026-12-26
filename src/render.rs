@@ -229,13 +229,7 @@ struct Contour<'a> {
 
 impl<'a> Contour<'a> {
     fn new(mode: &'a Mode, key: Key, width: usize) -> Self {
-        let mut edges = Vec::new();
-        let points = &key.points;
-        for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
-            let c = [a.p[0] + a.o[0], a.p[1] + a.o[1]];
-            let d = [b.p[0] + b.i[0], b.p[1] + b.i[1]];
-            flatten(&mut edges, [a.p, c, d, b.p], 0);
-        }
+        let edges = outline(&key);
         let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
         let (mut top, mut bottom) = (left, right);
         // Every endpoint of the cyclic path is also the next span's start.
@@ -257,6 +251,18 @@ impl<'a> Contour<'a> {
             bottom: bottom + radius,
         }
     }
+}
+
+/// Closed cubic outline shared by rasterization and tracking masks.
+pub(crate) fn outline(key: &Key) -> Vec<[V; 2]> {
+    let mut edges = Vec::new();
+    let points = &key.points;
+    for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+        let c = [a.p[0] + a.o[0], a.p[1] + a.o[1]];
+        let d = [b.p[0] + b.i[0], b.p[1] + b.i[1]];
+        flatten(&mut edges, [a.p, c, d, b.p], 0);
+    }
+    edges
 }
 
 fn mid(a: V, b: V) -> V {

@@ -308,6 +308,135 @@ fn native_mcp_stdio_roundtrip() {
         json!(["alpha"])
     );
     assert!(dir.path().join("checked/matte.0002.png").is_file());
+    // Exercise the same public stdio surface an agent uses. A moving texture
+    // disappears at frame 5. The final frame must never acquire a guessed key.
+    let tool = |name| {
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()
+    };
+    assert!(tool("track")["inputSchema"]["properties"]["method"].is_object());
+    assert!(tool("track_points")["inputSchema"]["properties"]["points"].is_object());
+    send(request(21, "trackers", json!({})));
+    let capabilities = read()["result"]["structuredContent"].clone();
+    assert_eq!(capabilities["native"], true);
+    assert!(capabilities["methods"]["planar"].is_string());
+    for f in 1..=5 {
+        let image = image::GrayImage::from_fn(192, 144, |x, y| {
+            let x = x as f32 - 3. * f as f32;
+            let y = y as f32 + f as f32;
+            let v = 125.
+                + 45. * (x * 0.52 + y * 0.08).sin()
+                + 38. * (y * 0.45 - x * 0.13).cos()
+                + 30. * (y * 0.21 + x * 0.14).sin();
+            image::Luma([if f == 5 { 0 } else { v as u8 }])
+        });
+        image
+            .save(dir.path().join(format!("motion.{f}.png")))
+            .unwrap();
+    }
+    let posed =
+        |x: i32| json!({"points":[{"p":[x,32]},{"p":[x+98,32]},{"p":[x+98,108]},{"p":[x,108]}]});
+    let source = json!({"version":1,"revision":0,"width":192,"height":144,"fps":24,"first":1,"last":5,
+       "source":"motion.#.png","shapes":[
+           {"id":"badge","keys":{"1":posed(40)}},
+           {"id":"surface","enabled":false,"keys":{"1":posed(38)}},
+           {"id":"cover","enabled":false,"keys":{"1":posed(38)}}]});
+    let file = dir.path().join("motion.roto");
+    fs::write(&file, source.to_string()).unwrap();
+    send(request(
+        22,
+        "track_points",
+        json!({"project":"motion.roto","from":1,"to":5,"search":32,"points":[[96,72],[126,78]]}),
+    ));
+    let points = read()["result"]["structuredContent"].clone();
+    assert_eq!(points["first_lost"], json!([5, 5]), "{points}");
+    assert!(
+        (points["samples"][3]["points"][0][0].as_f64().unwrap() - 105.).abs() < 0.1,
+        "{points}"
+    );
+    assert_eq!(points["samples"][4]["points"], json!([null, null]));
+    let mut args = json!({"project":"motion.roto","id":"badge","from":1,"to":4,
+        "method":"auto","region":"surface","revision":0,"dry_run":true,"detail":true,"preview_frame":3});
+    send(request(23, "track", args.clone()));
+    let response = read();
+    assert_eq!(
+        response["result"]["content"][1]["mimeType"], "image/png",
+        "{response}"
+    );
+    let dry = response["result"]["structuredContent"].clone();
+    assert_eq!(dry["preview"]["frame"], 3);
+    assert_eq!(dry["preview"]["size"], json!([192, 144]));
+    args.as_object_mut().unwrap().remove("preview_frame");
+    assert_eq!(dry["written"], 0, "{dry}");
+    assert_eq!(dry["proposed"], 3);
+    assert_eq!(dry["scores"][0]["model"], "similarity");
+    assert_eq!(dry["revision"], 0);
+    args["exclude"] = json!(["cover"]);
+    send(request(24, "track", args.clone()));
+    let excluded = read()["result"]["structuredContent"].clone();
+    assert_eq!(excluded["reached"], 1, "{excluded}");
+    assert_eq!(excluded["stopped"]["frame"], 2);
+    args["exclude"] = json!([]);
+    args["dry_run"] = json!(false);
+    args["strict"] = json!(true);
+    args["to"] = json!(5);
+    send(request(25, "track", args.clone()));
+    let strict = read()["result"]["structuredContent"].clone();
+    assert_eq!(strict["stopped"]["frame"], 5, "{strict}");
+    assert_eq!(strict["withheld"], true);
+    assert_eq!(strict["proposed"], 3);
+    assert_eq!(strict["written"], 0);
+    assert_eq!(fs::read_to_string(&file).unwrap(), source.to_string());
+    args["strict"] = json!(false);
+    send(request(26, "track", args.clone()));
+    let prefix = read()["result"]["structuredContent"].clone();
+    assert_eq!(prefix["written"], 3);
+    assert_eq!(prefix["revision"], 1);
+    let output: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(output["shapes"][0]["keys"].as_object().unwrap().len(), 4);
+    assert_eq!(output["shapes"][1]["keys"].as_object().unwrap().len(), 1);
+    send(request(27, "track", args));
+    assert!(
+        read()["result"]["structuredContent"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("revision conflict")
+    );
+    // Independent solves from two keys. The right key has an intentional
+    // correction. It must survive, with its effect shared over the interval.
+    let mut between = source;
+    between["shapes"][0]["keys"]["4"] = posed(52);
+    fs::write(&file, between.to_string()).unwrap();
+    let mut args = json!({"project":"motion.roto","id":"badge","from":4,"to":1,
+        "method":"flow","backend":"patch","bidirectional":true,"revision":0});
+    let mut gated = args.clone();
+    gated["max_disagreement"] = json!(1.0);
+    send(request(30, "track", gated));
+    let refused = read()["result"]["structuredContent"].clone();
+    assert_eq!(refused["written"], 0, "{refused}");
+    assert_eq!(refused["withheld"], true);
+    assert_eq!(refused["reverse"]["worst"][0]["id"], "badge");
+    assert_eq!(fs::read_to_string(&file).unwrap(), between.to_string());
+    send(request(28, "track", args.clone()));
+    let solved = read()["result"]["structuredContent"].clone();
+    assert_eq!(solved["written"], 2, "{solved}");
+    assert_eq!(solved["reverse"]["reached"], 4);
+    let output: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let keys = &output["shapes"][0]["keys"];
+    for (f, x) in [("1", 40.), ("2", 44.), ("3", 48.), ("4", 52.)] {
+        assert!(
+            (keys[f]["points"][0]["p"][0].as_f64().unwrap() - x).abs() < 0.25,
+            "{keys}"
+        );
+    }
+    args["to"] = json!(5);
+    args["revision"] = json!(1);
+    send(request(29, "track", args));
+    assert_eq!(read()["result"]["isError"], true);
     drop(input);
     assert!(child.wait().unwrap().success());
 }

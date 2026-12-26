@@ -7,6 +7,7 @@ mod hosts;
 mod mcp;
 mod media;
 mod model;
+mod motion;
 mod render;
 mod store;
 mod temporal;
@@ -58,8 +59,24 @@ enum Action {
         #[arg(long)]
         output: PathBuf,
     },
-    /// Track a shape using image detail.
-    Track(Track),
+    /// Discover native motion models, optical flow engines and tracking controls.
+    Trackers,
+    /// Follow image features in either direction without changing any splines.
+    TrackPoints {
+        #[command(flatten)]
+        request: motion::TrackPoints,
+        /// JSON array of [x,y] pairs in plate pixels.
+        #[arg(long)]
+        points: String,
+    },
+    /// Solve plate motion and propagate one or more Bézier splines.
+    Track {
+        #[command(flatten)]
+        request: motion::Track,
+        /// New PNG for a dry-run overlay at --preview-frame.
+        #[arg(long, requires = "preview_frame")]
+        output: Option<PathBuf>,
+    },
     /// Vectorize the main outline of a raster layer.
     Trace(Trace),
     /// Run a registered local model or the built-in chroma key.
@@ -139,7 +156,32 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             v
         }
         Action::Trace(p) => p.run()?,
-        Action::Track(p) => p.run()?,
+        Action::Trackers => motion::list(),
+        Action::TrackPoints {
+            mut request,
+            points,
+        } => {
+            request.points = serde_json::from_str(&points)?;
+            request.run()?
+        }
+        Action::Track { request, output } => {
+            ensure!(
+                request.preview_frame.is_some() == output.is_some(),
+                "pair --preview-frame with --output"
+            );
+            ensure!(
+                output
+                    .as_ref()
+                    .is_none_or(|p| p.extension().is_some_and(|s| s == "png")),
+                "preview output must end in .png"
+            );
+            let (mut report, image) = request.solve()?;
+            if let (Some(output), Some(image)) = (output, image) {
+                fs::File::create_new(&output)?.write_all(&image)?;
+                report["preview"]["output"] = json!(output);
+            }
+            report
+        }
         Action::Assist {
             mut request,
             options,

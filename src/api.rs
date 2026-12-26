@@ -5,7 +5,7 @@ use crate::{
     model::Project,
     render,
     store::{self, load, resolve, save, summary},
-    trace, track,
+    trace,
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
@@ -32,9 +32,6 @@ fn threshold() -> f32 {
 }
 fn point_count() -> usize {
     48
-}
-fn radius() -> u32 {
-    32
 }
 fn alpha() -> String {
     "alpha".into()
@@ -117,7 +114,7 @@ impl Run for Inspect {
         Ok(if self.full { json!(p) } else { summary(&p) })
     }
 }
-fn check(p: &Project, revision: u64) -> Result<()> {
+pub(crate) fn check(p: &Project, revision: u64) -> Result<()> {
     ensure!(
         p.revision == revision,
         "revision conflict: expected {revision}, found {}. Inspect and rebase",
@@ -218,35 +215,6 @@ impl Run for Trace {
         check(&p, self.revision)?;
         let mut v = trace::trace(&mut p, &self)?;
         save(&self.project, &mut p, false)?;
-        v["revision"] = json!(p.revision);
-        Ok(v)
-    }
-}
-#[derive(Debug, Args, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Track {
-    project: PathBuf,
-    #[arg(long)]
-    revision: u64,
-    #[arg(long)]
-    id: String,
-    #[arg(long)]
-    from: i32,
-    #[arg(long)]
-    to: i32,
-    /// Maximum translation per axis per frame, 1..256 pixels.
-    #[arg(long, default_value_t = 32)]
-    #[serde(default = "radius")]
-    search: u32,
-}
-impl Run for Track {
-    fn run(self) -> Result<Value> {
-        let mut p = load(&self.project)?;
-        check(&p, self.revision)?;
-        let mut v = track::track(&mut p, &self.id, self.from, self.to, self.search)?;
-        if v["written"].as_u64().unwrap_or(0) > 0 {
-            save(&self.project, &mut p, false)?
-        }
         v["revision"] = json!(p.revision);
         Ok(v)
     }
@@ -489,7 +457,7 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, practice or tools
+    /// workflow, practice, tracking or tools
     section: Option<String>,
 }
 impl Run for Guide {
@@ -498,8 +466,9 @@ impl Run for Guide {
         let text = match section {
             "workflow" => include_str!("../skills/rotoisfun/SKILL.md"),
             "practice" => include_str!("../skills/rotoisfun/references/roto-practice.md"),
+            "tracking" => include_str!("../skills/rotoisfun/references/tracking.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
-            _ => bail!("choose workflow, practice or tools"),
+            _ => bail!("choose workflow, practice, tracking or tools"),
         };
         Ok(json!({"section":section,"markdown":text}))
     }

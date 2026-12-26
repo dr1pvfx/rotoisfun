@@ -31,7 +31,7 @@ A compact example of MCP `apply` arguments follows. Replace sample coordinates w
 }
 ```
 
-`put` replaces a whole shape. Use `key`, `point` or `style` for smaller corrections. `transform` without a frame transforms every key. `split` inserts an anchor after a zero-based point index across all keys. For a textured translating part try `track` with `from`, `to`, `search`, shape `id`, `revision` and `project`. Inspect `stopped`, `low_confidence` and the reached frame. Manual keys re-anchor the track. Later retries treat prior generated keys as anchors too.
+`put` replaces a whole shape. Use `key`, `point` or `style` for smaller corrections. `transform` without a frame transforms every key. `split` inserts an anchor after a zero-based point index across all keys. For tracked poses, call `trackers` and see [point probes, planar solves, linked shapes, exclusion masks and two-way flow](tracking.md) or call `guide` with section `tracking`. Pass `method`, `from`, `to`, `search`, shape `id`, `revision` and `project` to `track`. Inspect `stopped`, `low_confidence` and the reached frame. Manual keys re-anchor the track. Later retries treat prior generated keys as anchors too.
 
 ## Use soft coverage
 

@@ -6,6 +6,7 @@
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
   <a href="#connect-an-agent">MCP &amp; CLI</a> &nbsp;·&nbsp;
   <a href="docs/workspace.md">Spline editor</a> &nbsp;·&nbsp;
+  <a href="#motion-tracking">Tracking</a> &nbsp;·&nbsp;
   <a href="#temporal-stability">Temporal QC</a> &nbsp;·&nbsp;
   <a href="#helpers-and-model-downloads">Models</a> &nbsp;·&nbsp;
   <a href="#deliver">Nuke &amp; Flame</a>
@@ -89,7 +90,8 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Find the edge | `preview` returns the plate, an overlay or a matte at a chosen frame and size. |
 | Read just enough geometry | `inspect` returns a shot summary or one shape sampled at a frame. |
 | Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
-| Get a first pass | `track` follows a patch, `assist` runs a registered helper and `trace` fits an outline to a mask. |
+| Measure motion | `trackers` lists native methods. `track_points` probes landmarks. `track` propagates one or more Béziers and reports uncertain frames. |
+| Get a mask | `assist` runs a local helper and `trace` fits an outline to its result. |
 | Check the result | `qc` flags coverage changes, position jumps and local edge flicker. Review edges over black and white before delivery. |
 
 ### Codex
@@ -122,7 +124,7 @@ Use absolute paths to the installed executable and shot directory. This example 
 }
 ```
 
-Clients without a skill loader can call `guide` with `workflow`, `tools` or `practice` as the section.
+Clients without a skill loader can call `guide` with `workflow`, `tools`, `tracking` or `practice` as the section.
 
 </details>
 
@@ -138,14 +140,14 @@ rotoisfun preview shot.roto --view plate --frame 1001 --output start.png
 
 For a numbered sequence use `--source 'plate.####.exr' --first 1001 --last 1080 --fps 24`. The plate can also be a still. JPEG, PNG, TIFF, WebP, BMP and RGB(A) EXR have native readers. Movie frame zero maps to the project's first frame. Review images and the built-in tracker use 8-bit RGB. Make a display-ready proxy at identical dimensions for log or HDR review when needed.
 
-Substitute the sign's actual coordinates for this example. The revision is returned by each edit. The tracker estimates translation from local detail, respects manually keyed anchors and reports low confidence or early stops. Use only a range inside the shot.
+Substitute the sign's actual coordinates for this example. The revision is returned by each edit. A planar track uses texture across the sign and preserves existing poses. Check the returned inliers, RMS error and any early stop. Use only a range inside the shot.
 
 ```sh
 rotoisfun apply shot.roto --revision 0 --json '[
   {"op":"polygon","id":"sign","channel":"hero","frame":1001,
    "points":[[230,130],[550,110],[565,345],[240,365]],"feather":1}
 ]'
-rotoisfun track shot.roto --revision 1 --id sign --from 1001 --to 1010 --search 40
+rotoisfun track shot.roto --revision 1 --id sign --method planar --from 1001 --to 1010 --search 40 --strict
 rotoisfun inspect shot.roto --id sign --frame 1005
 rotoisfun preview shot.roto --view overlay --frame 1005 --max 0 --samples 8 --output edge.png
 rotoisfun qc shot.roto --channel hero --samples 8
@@ -154,6 +156,33 @@ rotoisfun qc shot.roto --channel hero --samples 8
 Review and refine the full shot before exporting. A stable matte can still follow the wrong subject or miss fine detail.
 
 </details>
+
+## Motion tracking
+
+> Track the sign in perspective. Carry the lettering with it, ignore the passing cyclist and show me where the solve needs another key.
+
+Start with MCP `trackers`, then probe a few landmarks with `track_points`. Once the three named splines exist, the agent can send this to `track` to test the shot without changing it.
+
+```json
+{
+  "project": "shot.roto", "revision": 4,
+  "id": "sign", "also": ["lettering"], "exclude": ["cyclist"],
+  "method": "planar", "from": 1001, "to": 1032,
+  "dry_run": true, "preview_frame": 1016, "strict": true, "detail": true
+}
+```
+
+MCP returns a PNG of the proposed matte over the plate alongside the tracking report. Omit `dry_run` and `preview_frame` to commit after review.
+
+| Subject | Native solve |
+| --- | --- |
+| A rigid part | `auto` chooses between similarity, affine and perspective. Pin the model with `similarity`, `affine` or `planar`. |
+| A changing silhouette | `flow` follows individual anchors and adjusts their tangents. Use `bidirectional` between keyed poses to limit drift. |
+| One small moving patch | `translation` uses normalized correlation. Existing calls without a method keep this behavior. |
+
+**Two CPU flow engines ship in the Rust source.** The default `lk` uses pyramidal Lucas–Kanade. Choose `patch` for overlapping patch search. Both check matches in reverse and work offline without weights. With two-way tracking, `reverse.worst` identifies where the passes disagree. Set `max_disagreement` in pixels to withhold an uncertain solve.
+
+[Agent recipes](skills/rotoisfun/references/tracking.md) &nbsp;·&nbsp; [Methods, limits and tests](docs/tracking.md) &nbsp;·&nbsp; [Run a held-out test over MCP](examples/check_tracking.py)
 
 ## Temporal stability
 
