@@ -10,7 +10,7 @@ Choose how to run inference when starting rotoisfun. The same Rust build support
 | Upload a PNG as multipart form data | [remove.bg example](../examples/backends/removebg.json) |
 | Carry state through a video, call an SDK or poll a provider-specific job | [Executable helper contract](helpers.md#build-an-adapter) |
 
-**Each network profile sends one 8-bit RGB PNG per frame.** An `assist` call processes the entire project range. Test a new backend on a disposable one-frame project first. Check that the selected server, workflow, data retention and per-frame costs are authorized for the shot before submitting real footage. A local ComfyUI server can itself run nodes that contact other services. Both profile types require one full-resolution PNG per frame. The response PNG size limit is 8 bytes per plate pixel plus 1 MiB, capped at 128 MiB.
+**Each network profile sends an 8-bit RGB PNG per frame.** [Trimap refiners](#use-a-trimap-refiner) also receive a grayscale guide. An `assist` call processes the entire project range. Test a new backend on a disposable one-frame project first. Check that the selected server, workflow, data retention and per-frame costs are authorized for the shot before submitting real footage. A local ComfyUI server can itself run nodes that contact other services. Both profile types require one result PNG per frame matching the submitted dimensions. The response PNG size limit is 8 bytes per plate pixel plus 1 MiB, capped at 128 MiB.
 
 ## Connect a local ComfyUI server
 
@@ -87,6 +87,42 @@ Use `kind: "http"` and the complete prediction URL. Edit a personal copy of [clo
 - **Authorize the destination** through the profile. Loopback can use plain HTTP. Remote endpoints require HTTPS and explicit `allow_remote: true`. Use a URL without credentials, query or fragment. The client bypasses proxy environment variables, refuses redirects and does not retry failed submissions. Set `timeout_seconds` per frame between 1 and 3600, with 120 as the default. Jobs that exceed this limit may continue server-side.
 
 The [remove.bg example](../examples/backends/removebg.json) uses the [vendor's image upload API](https://www.remove.bg/api) with `X-Api-Key`, a multipart `image_file` and an RGBA PNG. This is a separate, optional paid-service template. Review the current API and account limits first. Downscaled results fail the resolution check. The local test suite exercises both HTTP examples with synthetic server responses. Live accounts and checkpoints need independent verification.
+
+## Use a trimap refiner
+
+For a model that accepts both RGB and a trimap, register a second input in the startup profile. These examples assume you supply a working ComfyUI API graph named `refiner.json` or a local HTTP endpoint that accepts two PNGs.
+
+```json
+{
+  "profiles": {
+    "comfy-refiner": {
+      "kind": "comfyui", "url": "http://127.0.0.1:8188/api",
+      "workflow": "refiner.json", "input_node": "1", "trimap_node": "5",
+      "output_node": "4", "component": "luma"
+    },
+    "http-refiner": {
+      "kind": "http", "url": "http://127.0.0.1:9000/refine",
+      "image_field": "image", "trimap_field": "guide_png", "component": "luma"
+    }
+  }
+}
+```
+
+- **ComfyUI** uploads two files for one job per frame. Set `trimap_node` to a second [Load Image](https://docs.comfy.org/built-in-nodes/LoadImage) node. Connect its IMAGE output to the model's guide input. If the graph needs a MASK, use [Image to Mask](https://docs.comfy.org/built-in-nodes/ImageToMask) on the red channel. The grayscale guide has no alpha channel.
+- **HTTP** puts the guide in `trimap_field` as base64 in JSON, or as a second PNG file part with `multipart: true`. Give this field a distinct name from `image_field`, static fields and options.
+
+Check `models` for `"trimap": true` on the chosen backend. The [refinement pipeline](refinement.md) generates the guide from the previous matte and binds it automatically. Cropping and padding apply to both inputs. Pass this request to MCP `refine` for a project with an existing `subject` channel.
+
+```json
+{
+  "project": "shot.roto", "base": "subject", "output": "review",
+  "recipe": {
+    "passes": [{"mode": "model", "inference": {"helper": "comfy-refiner"}}]
+  }
+}
+```
+
+For standalone `assist`, supply `"options": {"trimap": "guide"}` where `guide` is the project raster **ID**. The raster can be disabled. It must use `luma`, cover the project range and contain plate-sized grayscale PNG8 images with only 0 (background), 128 (unknown) and 255 (foreground). The client checks every frame and its path before uploading, then re-encodes the pixels without filenames, metadata or raster IDs. Profiles without a second input reject the reserved `trimap` option.
 
 ## Test a backend change
 

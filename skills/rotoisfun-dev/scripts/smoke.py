@@ -90,7 +90,7 @@ def check(args, root):
                                        "clientInfo": {"name": "rotoisfun-smoke", "version": "1"}})
             rpc("notifications/initialized", {}, notify=True)
             tools = {t["name"] for t in rpc("tools/list", {})["tools"]}
-            require({"models", "assess", "assess_page", "plan", "assist", "matte_check", "render"} <= tools,
+            require({"models", "assess", "assess_page", "plan", "assist", "refine", "matte_check", "render"} <= tools,
                     "MCP server is missing required tools")
             require(set(call("models")["available"]) == set(available),
                     "CLI and MCP registrations differ")
@@ -115,8 +115,19 @@ def check(args, root):
             stats = call("matte_check", project=project, channel="square")
             area = stats["channels"]["square"]["frames"][0]["spatial"]["area"]
             require(area == 256 * 256, f"Unexpected synthetic matte area: {area}")
+            bake = call("refine", project=project, revision=result["revision"], base="square",
+                        output="bake", recipe={"passes": [{"mode": "native", "band": {"overlay": 0.65}}]})
+            stage = bake["passes"][0]
+            require(stage["unknown_pixels"] > 0 and stage["weak_guide_count"] == stage["fallback_count"] == 0,
+                    "Unexpected synthetic trimap or native edge fallback")
+            overlay = root / "bake" / stage["overlay_project"]
+            require(overlay.is_file(), "Missing trimap overlay project")
+            baked = call("matte_check", project="bake/refined.roto", channel="final")
+            final_area = baked["channels"]["final"]["frames"][0]["spatial"]["area"]
+            require(abs(final_area - area) <= 1, f"Native edge fit changed the square area to {final_area}")
             report = {"binary": command[0], "protocol": hello["protocolVersion"],
-                      "available": available, "planned_keyer": keyer, "chroma_pixels": area, "probe": None}
+                      "available": available, "planned_keyer": keyer, "chroma_pixels": area,
+                      "refined_pixels": final_area, "probe": None}
             if args.probe:
                 result = call("assist", project=project, revision=result["revision"],
                               helper=args.probe, options=args.options, id="probe", channel="probe")

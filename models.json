@@ -3,8 +3,9 @@
     {"name":"chroma","use":"Built-in green or blue dominance key. No weights.","options":{"screen":"green","low":0.03,"high":0.38}},
     {"name":"guided","use":"Edge-aware luma refinement. Mutes the input raster on success.","options":{"raster":"rough","radius":5,"epsilon":0.001}},
     {"name":"vitmatte","use":"Refine a registered three-level trimap with the plate. Supply a grayscale raster ID.","code":"https://github.com/hustvl/ViTMatte","weights":"https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main","options":{"trimap":"guide"}},
-    {"name":"sam3","use":"Text-prompted video segmentation","code":"https://github.com/facebookresearch/sam3","weights":"https://huggingface.co/facebook/sam3/tree/main","options":{"text":"red bicycle"}},
-    {"name":"sam2","use":"Box-prompted video segmentation","code":"https://github.com/facebookresearch/sam2","weights":"https://huggingface.co/facebook/sam2.1-hiera-large/tree/main","options":{"box":[10,20,80,150]}},
+    {"name":"mematte","use":"Local MEMatte edge refinement with a tiled decoder. Supply a three-level trimap raster ID. Check checkpoint terms before production.","code":"https://github.com/linyiheng123/MEMatte","weights":"https://github.com/linyiheng123/MEMatte#results","options":{"trimap":"guide"}},
+    {"name":"sam3","use":"Bidirectional text-prompted tracking with optional frame, instance indices and score_threshold.","code":"https://github.com/facebookresearch/sam3","weights":"https://huggingface.co/facebook/sam3/tree/main","options":{"text":"red bicycle"}},
+    {"name":"sam2","use":"Bidirectional tracking with box, positive and negative points or seed mask. Supports corrective keyframes.","code":"https://github.com/facebookresearch/sam2","weights":"https://huggingface.co/facebook/sam2.1-hiera-large/tree/main","options":{"box":[10,20,80,150]}},
     {"name":"corridorkey2","use":"Green or blue screen matting","code":"https://github.com/nikopueringer/CorridorKey2.0","weights":"https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main","options":{}}
   ],
   "surface_models": [

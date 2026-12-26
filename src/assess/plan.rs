@@ -169,7 +169,7 @@ fn route(s: &Span, available: &Value) -> Value {
             actions.push("CorridorKey 2 is unregistered. Treat the native dominance key as a rough start and protect matching colors.");
             json!({"helper":"chroma","options":{"screen":s.screen}})
         };
-        actions.push("Test the key on an isolated shot. Check garbage matte, core, spill and the soft edge separately.");
+        actions.push("Test the key on an isolated shot. Start refine with raw to preserve soft screen coverage. Composite garbage and core last. Inspect spill separately.");
     }
     let short = s.last - s.first < 2;
     let interrupted = s
@@ -194,7 +194,7 @@ fn route(s: &Span, available: &Value) -> Value {
             "bracketed_flow"
         }
         Subject::Hair => {
-            actions.push("Keep a selector and continuous strand coverage. Use fuse with a core and holdouts. Check moving gaps with motion-aware qc.");
+            actions.push("Keep a selector and continuous strand coverage. Use refine with a core and holdouts. Compare finished to stable with motion-aware qc, including moving gaps.");
             "soft_detail"
         }
         Subject::Glass => {
@@ -217,10 +217,16 @@ fn route(s: &Span, available: &Value) -> Value {
         } else {
             actions.push("Use tracked selection shapes or import a matching selector.");
         }
-        if !screen && has("vitmatte") {
-            actions.push("Generate a trimap with fuse, then test vitmatte for the unknown band.");
-        } else if !screen {
-            actions.push("Use an aligned soft raster for fine edges. Compare guided refinement to the unmodified coverage.");
+        if !screen {
+            if has("vitmatte") {
+                actions.push("Test a refine model pass with vitmatte. Inspect the trimap overlay and weak guides before widening the band.");
+            }
+            if has("mematte") {
+                actions.push("Test mematte on the same trimap at full resolution. Compare gaps and soft detail before combining passes.");
+            }
+            if !has("vitmatte") && !has("mematte") {
+                actions.push("Use refine with an aligned soft detail channel for fine edges. Compare against raw and native on the same frames.");
+            }
         }
     }
     for risk in &s.risks {

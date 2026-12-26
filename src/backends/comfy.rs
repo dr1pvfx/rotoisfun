@@ -21,6 +21,7 @@ use std::{
 pub(super) fn load(
     path: &Path,
     input: &str,
+    trimap: Option<&str>,
     output: &str,
     bindings: &BTreeMap<String, [String; 2]>,
 ) -> Result<Value> {
@@ -42,14 +43,24 @@ pub(super) fn load(
         graph.get(output).is_some(),
         "output_node missing from workflow"
     );
+    if let Some(node) = trimap {
+        ensure!(
+            node != input
+                && node != output
+                && graph[node]["class_type"] == "LoadImage"
+                && graph[node]["inputs"]["image"].is_string(),
+            "trimap_node requires a distinct LoadImage node"
+        );
+    }
     let mut seen = BTreeSet::new();
     for (name, pair @ [node, key]) in bindings {
         ensure!(
             label(name)
+                && name != "trimap"
                 && seen.insert(pair)
                 && scalar(&graph[node]["inputs"][key])
-                && !(node == input && key == "image"),
-            "ComfyUI bindings require distinct existing scalar inputs other than input_node.image"
+                && !((node == input || Some(node.as_str()) == trimap) && key == "image"),
+            "ComfyUI bindings require distinct scalar inputs. The trimap option and upload slots are reserved"
         );
     }
     Ok(graph)
@@ -86,14 +97,7 @@ impl FrameRequest<'_> {
         serde_json::from_slice(&bytes).context("invalid ComfyUI JSON response")
     }
 
-    pub(super) fn comfy(
-        &self,
-        graph: &mut Value,
-        input: &str,
-        output: &str,
-        png: Vec<u8>,
-        limit: usize,
-    ) -> Result<Vec<u8>> {
+    fn upload(&self, png: Vec<u8>) -> Result<String> {
         let form = multipart::Form::new()
             .part("image", transport::image(png)?)
             .text("type", "input");
@@ -105,11 +109,31 @@ impl FrameRequest<'_> {
             )
             .context("ComfyUI upload")?;
         let (folder, name) = image_name(&upload, "name")?;
-        graph[input]["inputs"]["image"] = Value::String(if folder.is_empty() {
+        Ok(if folder.is_empty() {
             name
         } else {
             format!("{folder}/{name}")
-        });
+        })
+    }
+
+    pub(super) fn comfy(
+        &self,
+        graph: &mut Value,
+        (input, png): (&str, Vec<u8>),
+        guide: Option<(&str, Vec<u8>)>,
+        output: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>> {
+        let plate = self.upload(png)?;
+        if let Some((node, trimap)) = guide {
+            let path = self.upload(trimap).context("uploading trimap")?;
+            ensure!(
+                path != plate,
+                "ComfyUI returned the same path for both inputs"
+            );
+            graph[node]["inputs"]["image"] = Value::String(path);
+        }
+        graph[input]["inputs"]["image"] = Value::String(plate);
         let job = json!({"prompt":graph, "client_id":uuid::Uuid::new_v4().to_string()});
         let queued = self
             .metadata(self.client.post(self.route(&["prompt"])).json(&job))

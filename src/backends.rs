@@ -9,13 +9,14 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use image::ImageDecoder;
 use reqwest::{Url, blocking::multipart, header::HeaderName};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Cursor,
+    io::{BufRead, BufReader, Cursor},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -48,6 +49,7 @@ enum Service {
     Comfyui {
         workflow: PathBuf,
         input_node: String,
+        trimap_node: Option<String>,
         output_node: String,
         #[serde(default)]
         bindings: BTreeMap<String, [String; 2]>,
@@ -60,6 +62,7 @@ enum Service {
         #[serde(default)]
         options: BTreeSet<String>,
         image_field: Option<String>,
+        trimap_field: Option<String>,
         mask_field: Option<String>,
         #[serde(default)]
         multipart: bool,
@@ -105,6 +108,13 @@ fn loopback(url: &Url) -> bool {
 impl Profile {
     pub fn component(&self) -> &str {
         self.component.as_deref().unwrap_or("luma")
+    }
+
+    fn trimap_target(&self) -> Option<&str> {
+        match &self.service {
+            Service::Comfyui { trimap_node, .. } => trimap_node.as_deref(),
+            Service::Http { trimap_field, .. } => trimap_field.as_deref(),
+        }
     }
 
     fn endpoint(&self) -> Result<Url> {
@@ -166,16 +176,24 @@ impl Profile {
             Service::Comfyui {
                 workflow,
                 input_node,
+                trimap_node,
                 output_node,
                 bindings,
                 graph,
             } => {
-                *graph = comfy::load(&dir.join(&*workflow), input_node, output_node, bindings)?;
+                *graph = comfy::load(
+                    &dir.join(&*workflow),
+                    input_node,
+                    trimap_node.as_deref(),
+                    output_node,
+                    bindings,
+                )?;
             }
             Service::Http {
                 fields,
                 options,
                 image_field,
+                trimap_field,
                 mask_field,
                 multipart,
             } => {
@@ -187,9 +205,19 @@ impl Profile {
                 ensure!(
                     !fields.contains_key(image)
                         && !options.contains(image)
+                        && !options.contains("trimap")
                         && options.iter().all(|k| label(k) && !fields.contains_key(k)),
-                    "HTTP options, fields and image_field must be distinct"
+                    "HTTP options, fields and image_field must be distinct. The trimap option is reserved"
                 );
+                if let Some(key) = trimap_field {
+                    ensure!(
+                        label(key)
+                            && key != image
+                            && !fields.contains_key(key)
+                            && !options.contains(key),
+                        "trimap_field must be a distinct HTTP request field"
+                    );
+                }
                 ensure!(
                     !*multipart || fields.iter().all(|(k, v)| label(k) && scalar(v)),
                     "multipart fields require simple names and scalar values"
@@ -200,12 +228,22 @@ impl Profile {
     }
 
     pub fn describe(&self) -> Value {
-        let (kind, keys): (&str, Vec<_>) = match &self.service {
-            Service::Comfyui { bindings, .. } => ("comfyui", bindings.keys().collect()),
-            Service::Http { options, .. } => ("http", options.iter().collect()),
+        let (kind, mut keys): (&str, Vec<&str>) = match &self.service {
+            Service::Comfyui { bindings, .. } => {
+                ("comfyui", bindings.keys().map(String::as_str).collect())
+            }
+            Service::Http { options, .. } => ("http", options.iter().map(String::as_str).collect()),
         };
-        json!({"kind":kind,"options":keys,"component":self.component(),
-            "remote":!loopback(&self.endpoint().expect("validated profile"))})
+        let guided = self.trimap_target().is_some();
+        if guided {
+            keys.push("trimap");
+        }
+        let mut description = json!({"kind":kind,"options":keys,"component":self.component(),
+            "remote":!loopback(&self.endpoint().expect("validated profile"))});
+        if guided {
+            description["trimap"] = Value::Bool(true);
+        }
+        description
     }
 
     // Validate before the first upload. Don't let an agent replace the image
@@ -248,12 +286,48 @@ impl Profile {
     }
 
     pub fn run(&self, p: &Project, raster: &Raster, options: &Value) -> Result<()> {
-        let mut payload = self.payload(options.as_object().context("expected options object")?)?;
+        let mut options = options
+            .as_object()
+            .context("expected options object")?
+            .clone();
+        let guide = if let Some(target) = self.trimap_target() {
+            let id = options
+                .remove("trimap")
+                .context("backend requires a trimap raster ID")?;
+            let id = id.as_str().context("trimap must be a raster ID")?;
+            let r = p
+                .rasters
+                .iter()
+                .find(|r| r.id == id && r.id != raster.id)
+                .context("trimap raster not found")?;
+            ensure!(
+                r.component == "luma" && r.first <= p.first && r.last >= p.last,
+                "trimap requires a luma raster covering the requested range"
+            );
+            Some((target, r))
+        } else {
+            None
+        };
+        let mut payload = self.payload(&options)?;
         let url = self.endpoint()?;
         let client = transport::client(self.token_env.as_deref(), self.token_header.as_deref())?;
         let timeout = Duration::from_secs(self.timeout_seconds.unwrap_or(120));
         let limit = (p.width as usize * p.height as usize * 8 + (1 << 20)).min(128 << 20);
+        // Check the whole guide before submitting any work. Revalidate each
+        // frame when reading it for transmission, keeping memory bounded.
+        if let Some((_, r)) = guide {
+            for f in p.first..=p.last {
+                trimap(p, r, f).with_context(|| format!("checking trimap frame {f}"))?;
+            }
+        }
         for f in p.first..=p.last {
+            let guide = guide
+                .map(|(target, r)| -> Result<_> {
+                    let pixels = trimap(p, r, f)?;
+                    let png = media::png(&pixels, p.width, p.height, image::ExtendedColorType::L8)?;
+                    Ok((target, png))
+                })
+                .transpose()?;
             let frame = media::plate(p, f)?;
             let png = media::png(
                 frame.as_raw(),
@@ -271,7 +345,7 @@ impl Profile {
                     input_node,
                     output_node,
                     ..
-                } => request.comfy(&mut payload, input_node, output_node, png, limit),
+                } => request.comfy(&mut payload, (input_node, png), guide, output_node, limit),
                 Service::Http {
                     image_field,
                     mask_field,
@@ -279,10 +353,10 @@ impl Profile {
                     ..
                 } => request.http(
                     &payload,
-                    image_field.as_deref().unwrap_or("image"),
+                    (image_field.as_deref().unwrap_or("image"), png),
+                    guide,
                     mask_field.as_deref().unwrap_or("mask"),
                     *multipart,
-                    png,
                     limit,
                 ),
             }
@@ -305,20 +379,48 @@ impl Profile {
     }
 }
 
+// A trimap is data, never a plate or an arbitrary RGB image. Resolve every
+// sequence member inside the MCP root. Only the checked samples leave disk.
+fn trimap(p: &Project, r: &Raster, f: i32) -> Result<Vec<u8>> {
+    let path = media::pattern(&r.source, f)?;
+    let mut file = BufReader::new(fs::File::open(path)?);
+    // The PNG decoder expands lower bit depths to L8. Check the original
+    // IHDR bit depth and color type as well as validating the decoded image.
+    ensure!(
+        file.fill_buf()?.get(24..26) == Some(&[8, 0]),
+        "trimap must be a grayscale PNG8"
+    );
+    let decoder = image::codecs::png::PngDecoder::new(file)?;
+    ensure!(
+        decoder.dimensions() == (p.width, p.height) && decoder.color_type() == image::ColorType::L8,
+        "expected a full-resolution grayscale PNG8 trimap"
+    );
+    let mut pixels = vec![0; p.width as usize * p.height as usize];
+    decoder.read_image(&mut pixels)?;
+    ensure!(
+        pixels.iter().all(|v| matches!(v, 0 | 128 | 255)),
+        "trimap values must be 0, 128 or 255"
+    );
+    Ok(pixels)
+}
+
 impl FrameRequest<'_> {
     fn http(
         &self,
         payload: &Value,
-        image_field: &str,
+        (image_field, png): (&str, Vec<u8>),
+        guide: Option<(&str, Vec<u8>)>,
         mask_field: &str,
         multipart: bool,
-        png: Vec<u8>,
         limit: usize,
     ) -> Result<Vec<u8>> {
         let request = self.client.post(self.url.clone());
         let request = if multipart {
             let mut form =
                 multipart::Form::new().part(image_field.to_owned(), transport::image(png)?);
+            if let Some((key, trimap)) = guide {
+                form = form.part(key.to_owned(), transport::image(trimap)?);
+            }
             for (key, value) in payload.as_object().unwrap() {
                 let text = value
                     .as_str()
@@ -330,6 +432,9 @@ impl FrameRequest<'_> {
         } else {
             let mut data = payload.clone();
             data[image_field] = Value::String(STANDARD.encode(png));
+            if let Some((key, trimap)) = guide {
+                data[key] = Value::String(STANDARD.encode(trimap));
+            }
             request.json(&data)
         };
         let bytes = self.send(request, limit * 4 / 3 + 65536)?;

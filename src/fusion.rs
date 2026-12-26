@@ -92,7 +92,7 @@ pub struct Fuse {
 }
 
 const UNKNOWN: u8 = 128;
-fn class(a: f32) -> u8 {
+pub(crate) fn class(a: f32) -> u8 {
     if a <= 0.01 {
         0
     } else if a >= 0.99 {
@@ -105,7 +105,7 @@ fn class(a: f32) -> u8 {
 // Approximate distance to the other side of a hard edge or to a soft pixel.
 // Two 3-4 chamfer sweeps, independent of radius. A frame edge only counts
 // if there is actually a change of coverage inside the plate.
-fn distances(labels: &[u8], w: usize) -> Vec<u16> {
+pub(crate) fn distances(labels: &[u8], w: usize) -> Vec<u16> {
     let len = labels.len();
     let mut dist = vec![u16::MAX; len];
     for backward in [false, true] {
@@ -140,12 +140,12 @@ fn distances(labels: &[u8], w: usize) -> Vec<u16> {
     dist
 }
 
-fn smooth(t: f32) -> f32 {
+pub(crate) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
-fn weight(class: u8, distance: u16, inner: u16, outer: u16) -> f32 {
+pub(crate) fn weight(class: u8, distance: u16, inner: u16, outer: u16) -> f32 {
     if class == UNKNOWN {
         return 1.;
     }
@@ -186,13 +186,13 @@ impl Color {
 // Use only plate colors at points the two estimators agree are clear or solid.
 // This projects a disputed pixel onto the local background-to-foreground line.
 // It never averages alphas across the edge or replaces undisputed coverage.
-struct Evidence<'a> {
-    image: &'a RgbImage,
-    base: &'a [f32],
-    detail: &'a [f32],
+pub(crate) struct Evidence<'a> {
+    pub(crate) image: &'a RgbImage,
+    pub(crate) base: &'a [f32],
+    pub(crate) detail: &'a [f32],
 }
 impl Evidence<'_> {
-    fn estimate(&self, i: usize) -> Option<f32> {
+    pub(crate) fn estimate(&self, i: usize) -> Option<f32> {
         let (w, h) = (self.image.width() as usize, self.image.height() as usize);
         let (x, y) = (i % w, i / w);
         let mut fg = Color::default();
@@ -263,7 +263,7 @@ impl Counts {
 
 // Report an actionable full-plate crop, not just a global count. At most
 // one tile survives each frame. Strict comparisons break ties in scan order.
-fn largest_dispute(disagreement: &[f32], w: usize) -> Option<([usize; 4], usize)> {
+pub(crate) fn largest_dispute(disagreement: &[f32], w: usize) -> Option<([usize; 4], usize)> {
     let h = disagreement.len() / w;
     let mut peak = None;
     for y in (0..h).step_by(32) {
@@ -287,7 +287,7 @@ fn largest_dispute(disagreement: &[f32], w: usize) -> Option<([usize; 4], usize)
     peak
 }
 
-fn save_trimap(path: &Path, p: &Project, pixels: &[u8]) -> Result<()> {
+pub(crate) fn save_trimap(path: &Path, p: &Project, pixels: &[u8]) -> Result<()> {
     let mut file = BufWriter::new(File::create(path)?);
     PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::Up).write_image(
         pixels,

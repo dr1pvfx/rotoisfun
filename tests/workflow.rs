@@ -496,6 +496,43 @@ fn native_mcp_stdio_roundtrip() {
         json!({"assessment":"../review","page":1}),
     ));
     assert!(read().to_string().contains("outside MCP root"));
+    assert!(tool("refine")["inputSchema"]["properties"]["recipe"].is_object());
+    send(request(37, "guide", json!({"section":"refinement"})));
+    assert_eq!(
+        read()["result"]["structuredContent"]["markdown"],
+        include_str!("../docs/refinement.md")
+    );
+    let recipe = json!({"project":"motion.roto","base":"main","output":"stages",
+    "first":2,"last":4,"recipe":{
+        "passes":[{"mode":"native","band":{"overlay":0.8}},{"mode":"native","band":{"erode":192,"dilate":192}}],
+        "finish_keys":[{"frame":4,"finish":{"offset":[0.5,-0.5]}}],
+        "stabilize":{},"motion_aware":true
+    }});
+    send(request(38, "refine", recipe.clone()));
+    let response = read();
+    let info = &response["result"]["structuredContent"];
+    assert_eq!(info["frames"], 3, "{response}");
+    assert_eq!(info["review"]["motion"]["checked_windows"], 1);
+    assert_eq!(info["passes"][1]["weak_guide_count"], 3);
+    assert_eq!(info["passes"][0]["overlay_project"], "pass01_overlay.roto");
+    send(request(
+        39,
+        "preview",
+        json!({"project":"stages/pass01_overlay.roto","frame":3,"view":"plate"}),
+    ));
+    assert_eq!(read()["result"]["content"][1]["mimeType"], "image/png");
+    // Reviewing two channels shouldn't need to read any of the other bakes.
+    fs::remove_file(dir.path().join("stages/selector/matte.0003.png")).unwrap();
+    send(request(
+        40,
+        "preview",
+        json!({"project":"stages/stages.roto","frame":3,"view":"difference","channel":"pass01","compare":"stable"}),
+    ));
+    assert_eq!(read()["result"]["content"][1]["mimeType"], "image/png");
+    let mut invalid = recipe;
+    invalid["output"] = json!("../bad-refinement");
+    send(request(41, "refine", invalid));
+    assert!(read().to_string().contains("outside MCP root"));
     drop(input);
     assert!(child.wait().unwrap().success());
 }

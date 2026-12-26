@@ -15,7 +15,7 @@ struct Settings {
 }
 
 /// Two separable sliding sums, with truncated windows at frame boundaries.
-fn mean(values: &[f32], width: usize, radius: usize) -> Vec<f32> {
+pub(crate) fn mean(values: &[f32], width: usize, radius: usize) -> Vec<f32> {
     let mut dst = vec![0.; values.len()];
     dst.par_chunks_mut(width)
         .zip(values.par_chunks(width))
@@ -50,7 +50,7 @@ fn mean(values: &[f32], width: usize, radius: usize) -> Vec<f32> {
     }
     out
 }
-fn refine(guide: &[f32], alpha: &[f32], w: usize, r: usize, eps: f32) -> Vec<u16> {
+pub(crate) fn filter(guide: &[f32], alpha: &[f32], w: usize, r: usize, eps: f32) -> Vec<f32> {
     let avg = |v: &[f32]| mean(v, w, r);
     let g = avg(guide);
     let m = avg(alpha);
@@ -70,7 +70,19 @@ fn refine(guide: &[f32], alpha: &[f32], w: usize, r: usize, eps: f32) -> Vec<u16
     let a = avg(&a);
     let b = avg(&b);
     (0..guide.len())
-        .map(|j| ((guide[j] * a[j] + b[j]).clamp(0., 1.) * 65535.).round() as u16)
+        .map(|j| (guide[j] * a[j] + b[j]).clamp(0., 1.))
+        .collect()
+}
+pub(crate) fn luminance(plate: &image::RgbImage) -> Vec<f32> {
+    plate
+        .pixels()
+        .map(|c| (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.)
+        .collect()
+}
+fn refine(guide: &[f32], alpha: &[f32], w: usize, r: usize, eps: f32) -> Vec<u16> {
+    filter(guide, alpha, w, r, eps)
+        .into_iter()
+        .map(|a| (a * 65535.).round() as u16)
         .collect()
 }
 pub fn run(p: &mut Project, options: serde_json::Value, dir: &Path) -> Result<()> {
@@ -93,10 +105,7 @@ pub fn run(p: &mut Project, options: serde_json::Value, dir: &Path) -> Result<()
     );
     for f in p.first..=p.last {
         let alpha = media::mask(p, raster, f)?;
-        let guide: Vec<_> = media::plate(p, f)?
-            .pixels()
-            .map(|c| (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.)
-            .collect();
+        let guide = luminance(&media::plate(p, f)?);
         let coverage = refine(&guide, &alpha, p.width as usize, radius, eps);
         let img = image::ImageBuffer::<image::Luma<u16>, _>::from_raw(p.width, p.height, coverage)
             .context("invalid matte size")?;

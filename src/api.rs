@@ -521,7 +521,7 @@ impl Run for Qc {
 pub struct Assist {
     pub project: PathBuf,
     #[arg(long)]
-    revision: u64,
+    pub(crate) revision: u64,
     /// Registered helper name, e.g. sam3 or corridorkey2.
     #[arg(long)]
     pub helper: String,
@@ -551,7 +551,7 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, shot-planning, practice, tracking, matte-qc, fusion, surface or tools
+    /// workflow, shot-planning, practice, tracking, matte-qc, fusion, refinement, surface or tools
     section: Option<String>,
 }
 impl Run for Guide {
@@ -564,10 +564,11 @@ impl Run for Guide {
             "tracking" => include_str!("../skills/rotoisfun/references/tracking.md"),
             "matte-qc" => include_str!("../docs/matte-qc.md"),
             "fusion" => include_str!("../docs/fusion.md"),
+            "refinement" => include_str!("../docs/refinement.md"),
             "surface" => include_str!("../docs/surface.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
             _ => bail!(
-                "choose workflow, shot-planning, practice, tracking, matte-qc, fusion, surface or tools"
+                "choose workflow, shot-planning, practice, tracking, matte-qc, fusion, refinement, surface or tools"
             ),
         };
         Ok(json!({"section":section,"markdown":text}))

@@ -92,7 +92,8 @@ def predictor():
     return predict
 
 
-def run(request):
+def run(request, predictor_factory=None, model_name="ViTMatte"):
+    """Stream source-sized frames through a lazily loaded trimap refiner."""
     from _roto_sam import checked, MOVIES
     from face_mesh import movie, sequence
     import numpy as np
@@ -122,10 +123,10 @@ def run(request):
             plane = np.where(labels == 255, np.uint16(65535), np.uint16(0))
             if unknown.any():
                 if infer is None:
-                    infer = predictor()
+                    infer = (predictor_factory or predictor)()
                 alpha = infer(rgb, labels)
                 if alpha.shape != labels.shape or not np.isfinite(alpha).all():
-                    raise ValueError(f"Invalid ViTMatte result at frame {n}")
+                    raise ValueError(f"Invalid {model_name} result at frame {n}")
                 plane[unknown] = np.rint(alpha[unknown].clip(0, 1) * 65535).astype(np.uint16)
             Image.fromarray(plane).save(Path(temp) / f"alpha.{n:04}.png")
         if next(frames, None) is not None:

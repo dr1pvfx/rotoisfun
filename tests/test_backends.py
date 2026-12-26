@@ -30,14 +30,16 @@ KEY = "RIF_TEST_BACKEND_TOKEN"
 MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def png(value, width=8, height=6, alpha=False):
-    """Make a 16-bit grayscale or RGBA PNG with the standard library."""
+def png(value, width=8, height=6, alpha=False, bits=16):
+    """Make a grayscale or RGBA PNG with the standard library."""
     def chunk(name, data):
         return (struct.pack(">I", len(data)) + name + data
                 + struct.pack(">I", zlib.crc32(name + data)))
 
-    header = struct.pack(">IIBBBBB", width, height, 16, 6 if alpha else 0, 0, 0, 0)
-    sample = struct.pack(">4H", 65535, 65535, 65535, value) if alpha else struct.pack(">H", value)
+    header = struct.pack(">IIBBBBB", width, height, bits, 6 if alpha else 0, 0, 0, 0)
+    sample = struct.pack(">H" if bits == 16 else ">B", value)
+    if alpha:
+        sample = b"\xff" * (3 * bits // 8) + sample
     line = b"\0" + sample * width
     return (MAGIC + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(line * height)) + chunk(b"IEND", b""))
@@ -236,6 +238,140 @@ class BackendTests(unittest.TestCase):
         self.assertEqual([r["frame"] for r in rows], [1017, 1018])
         for row, value in zip(rows, values):
             self.assertAlmostEqual(row["spatial"]["area"], 48 * value / 65535, places=4)
+
+    def guide(self, **overrides):
+        shot = json.loads(self.original)
+        shot["rasters"] = [{"id": "private guide", "channel": "guide",
+                            "first": 1017, "last": 1018, "enabled": False,
+                            "component": "luma", "source": "guide.####.png", **overrides}]
+        self.original = json.dumps(shot)
+        self.project.write_text(self.original)
+        for frame, value in [(1017, 128), (1018, 255)]:
+            (self.shots / f"guide.{frame}.png").write_bytes(png(value, bits=8))
+
+    def check_guides(self, uploads):
+        self.assertEqual(len(uploads), 2)
+        for data, expected in zip(uploads, [128, 255]):
+            self.assertTrue(data.startswith(MAGIC))
+            self.assertEqual(data[16:26], struct.pack(">IIBB", 8, 6, 8, 0))
+            # First pixel of the top scanline has zero predictor for every PNG filter.
+            i = data.index(b"IDAT")
+            length = struct.unpack(">I", data[i-4:i])[0]
+            self.assertEqual(zlib.decompress(data[i+4:i+4+length])[1], expected)
+
+    def test_comfy_second_load_image_and_mcp_guide(self):
+        self.guide()
+        profile = self.profiles["comfy-smoke"]
+        profile["trimap_node"] = "5"
+        path = self.config.parent / profile["workflow"]
+        graph = json.loads(path.read_text())
+        graph["5"] = {"class_type": "LoadImage", "inputs": {"image": "trimap.png"}}
+        graph["2"] = {"class_type": "TestRefiner", "inputs": {
+            "image": ["1", 0], "guide": ["5", 0], "channel": "red"}}
+        path.write_text(json.dumps(graph))
+        with self.mcp() as call:
+            models = call(2, "models")["structuredContent"]["backends"]
+            self.assertTrue(models["comfy-smoke"]["trimap"])
+            self.assertIn("trimap", models["comfy-smoke"]["options"])
+            self.assertFalse(models["cloud-mask"].get("trimap"))
+            response = call(3, "assist", project="shot.roto", revision=0,
+                            helper="comfy-smoke", id="out", channel="hair",
+                            options={"trimap": "private guide", "channel": "green"})
+            self.assertEqual(response["structuredContent"]["revision"], 1, response)
+        self.assertEqual(len(self.server.uploads), 4)
+        self.check_guides([data for _, data in self.server.uploads[1::2]])
+        for i, record in enumerate(self.server.prompts):
+            self.assertNotIn("private guide", json.dumps(record))
+            nodes = record["prompt"]
+            self.assertEqual(nodes["1"]["inputs"]["image"], f"upload/plate {2*i+1}.png")
+            self.assertEqual(nodes["5"]["inputs"]["image"], f"upload/plate {2*i+2}.png")
+            self.assertEqual(nodes["2"]["inputs"]["guide"], ["5", 0])
+
+    def test_http_json_and_multipart_guide(self):
+        self.guide()
+        for name in ("cloud-mask", "removebg"):
+            self.project.write_text(self.original)
+            self.profiles[name]["trimap_field"] = "guide_png"
+            self.server.requests.clear()
+            self.assist(name, trimap="private guide")
+            guides = []
+            for record in self.server.requests:
+                self.assertNotIn("trimap", record)
+                self.assertNotIn("private guide", str(record))
+                content = record["guide_png"]
+                guides.append(base64.b64decode(content) if name == "cloud-mask" else content)
+            self.check_guides(guides)
+
+    def test_refine_binds_the_generated_trimap_without_transmitting_raster_ids(self):
+        self.guide(enabled=True)
+        self.profiles["cloud-mask"]["trimap_field"] = "guide_png"
+        with self.mcp() as call:
+            args = dict(project="shot.roto", base="guide", output="publish")
+            for inference in [{"helper": "removebg"},
+                              {"helper": "cloud-mask", "options": {"trimap": "private guide"}}]:
+                result = call(2, "refine", **args, recipe={
+                    "passes": [{"mode": "model", "inference": inference}]})
+                self.assertTrue(result["isError"], result)
+            self.assertFalse(self.server.paths)
+            result = call(3, "refine", **args, recipe={
+                "passes": [{"mode": "model", "inference": {"helper": "cloud-mask"}}]})
+            self.assertIn("structuredContent", result, result)
+        self.check_guides([base64.b64decode(r["guide_png"]) for r in self.server.requests])
+        self.assertNotIn("private guide", str(self.server.requests))
+        self.assertTrue((self.shots / "publish" / "final" / "matte.1017.png").is_file())
+        self.assertEqual(self.original, self.project.read_text())
+
+    def test_guide_preflight_rejects_bad_sequences_before_upload(self):
+        self.guide()
+        self.assist("cloud-mask", ok=False, trimap="private guide")
+        self.profiles["cloud-mask"]["trimap_field"] = "guide"
+        for opts in [{}, {"trimap": True}, {"trimap": "../guide.png"}, {"trimap": "Local result"}]:
+            self.assist("cloud-mask", ok=False, **opts)
+        for overrides in [{"component": "red"}, {"last": 1017}]:
+            self.guide(**overrides)
+            self.assist("cloud-mask", ok=False, trimap="private guide")
+        self.guide()
+        for bad in [png(128), png(128, width=7, bits=8), png(128, alpha=True, bits=8),
+                    png(127, bits=8), b"bad png"]:
+            (self.shots / "guide.1018.png").write_bytes(bad)
+            self.assist("cloud-mask", ok=False, trimap="private guide")
+        self.assertFalse(self.server.paths)
+        self.assert_rolled_back()
+
+    def test_mcp_checks_every_guide_path_before_upload(self):
+        self.guide()
+        self.profiles["cloud-mask"]["trimap_field"] = "guide"
+        source = self.shots / "guide.1018.png"
+        outside = self.shots.parent / "outside.png"
+        source.rename(outside)
+        try:
+            source.symlink_to(outside)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        with self.mcp() as call:
+            response = call(2, "assist", project="shot.roto", revision=0, id="out",
+                            helper="cloud-mask", options={"trimap": "private guide"})
+            self.assertTrue(response["isError"])
+            self.assertIn("outside MCP root", str(response))
+        self.assertFalse(self.server.paths)
+        self.assert_rolled_back()
+
+    def test_trimaps_require_distinct_reserved_slots(self):
+        for field in ("", "image", "model", "text", "not a label"):
+            self.profiles["bad"] = {**self.profiles["cloud-mask"], "trimap_field": field}
+            self.cli("models", ok=False)
+        profile = self.profiles["comfy-smoke"]
+        for node in ("1", "2", "4", "missing"):
+            self.profiles["bad"] = {**profile, "trimap_node": node}
+            self.cli("models", ok=False)
+        graph = self.config.parent / profile["workflow"]
+        nodes = json.loads(graph.read_text())
+        nodes["5"] = nodes["1"]
+        graph.write_text(json.dumps(nodes))
+        for bindings in [{"trimap": ["2", "channel"]}, {"name": ["5", "image"]}]:
+            self.profiles["bad"] = {**profile, "trimap_node": "5", "bindings": bindings}
+            self.cli("models", ok=False)
+        self.assertFalse(self.server.paths)
 
     def test_comfy_graph_and_history_retrieval(self):
         discovery = self.cli("models")

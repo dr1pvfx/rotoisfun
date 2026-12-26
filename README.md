@@ -6,7 +6,9 @@ checkout if present. Read skills/rotoisfun-dev/SKILL.md and skills/rotoisfun/SKI
 Build the locked release, check FFmpeg, and install the CLI and both skills.
 If unknown, ask which shots folder and inference backend I prefer. Offer
 offline tools, a local model, my ComfyUI server, or a hosted matte API.
-For edge refinement or 3D face work, offer ViTMatte, GNM or MediaPipe as needed.
+For tracked selections offer SAM 2.1 or SAM 3. For fine edges, show me how
+to inspect a trimap and test native refinement, ViTMatte or MEMatte.
+Offer GNM or MediaPipe if I need a face solve.
 Configure my choice and connect stdio MCP to that shots folder. Preserve
 my other client settings and keep credentials in my environment.
 Verify CLI and MCP with the bundled synthetic smoke test. Ask before
@@ -28,6 +30,7 @@ or inference. Tell me what passed and what still needs setup.
   <a href="#plan-the-shot">Shot planning</a> &nbsp;·&nbsp;
   <a href="#motion-tracking">Tracking</a> &nbsp;·&nbsp;
   <a href="#portrait-studies">Portraits</a> &nbsp;·&nbsp;
+  <a href="#staged-refinement">Refinement</a> &nbsp;·&nbsp;
   <a href="#combining-model-outputs">Fusion</a> &nbsp;·&nbsp;
   <a href="#face-projection-and-relighting">Face 3D</a> &nbsp;·&nbsp;
   <a href="#matte-qc">Matte QC</a> &nbsp;·&nbsp;
@@ -152,6 +155,27 @@ The public examples use rendered mattes and shaded geometry. The source clips st
 
 An independent check using OpenCV DIS flow counted **86 → 2** large deviations inside that 56 × 56 crop on frame 1053 and **311 → 122** across all 68 three-frame windows. This measures agreement with neighboring mattes. It cannot certify every strand. [See the method and limits](docs/temporal.md#daylight-portrait-check).
 
+### Staged refinement
+
+> Track the person from the clearest frame. Fill the tiny holes on the cheek, keep the space between the curls, and show me what changed before you render.
+
+[![Moving curl detail. The selector becomes a trimap, the stable matte resolves strands, and amber shows the absolute temporal correction amplified eight times.](docs/images/refinement.gif)](docs/images/refinement.gif)
+
+**70 frames · 1920 × 1080 source · 368 × 368 crop** &nbsp; [Recipe](examples/showcase/curls-refinement.json) · [Stage guide](docs/refinement.md) · [Rebuild the GIF](examples/showcase/refinement.cjs)
+
+MCP `refine` takes one ordered recipe. Track splines or prompt a selector. Clean up the mask inside an animated region. Inspect the unknown band, shown in blue here. Feed it to one or more refiners. Animate feather and offsets, stabilize the edge, then apply final holdouts. Every stage is available for inspection or reuse, including on a machine without the original models.
+
+```sh
+rotoisfun refine shot.roto --base person --output review/edge \
+  --json '{"passes":[{"mode":"native","band":{"overlay":0.65}}],"stabilize":{}}'
+rotoisfun preview review/edge/pass01_overlay.roto --view plate --frame 1001 --output band.png
+rotoisfun qc review/edge/refined.roto --motion-aware
+```
+
+The GIF uses an existing MediaPipe selector and RVM detail channel on the [daylight portrait](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/). Across 68 three-frame windows, [independent motion checks](examples/check_motion_qc.py) counted **1,118 → 142** large alpha deviations after stabilization. A separate conservative QC repair reduced that to **118**. Neither step moved a sample across 50% coverage. Four peaks still needed review. These measurements describe consistency on one shot.
+
+We also ran a fresh **SAM 2.1 → ViTMatte → RVM** solve at full resolution over three frames. The [test notes](docs/refinement-test.md) cover the model settings, the cost of global hole filling and how to repeat the checks.
+
 ### Combining model outputs
 
 [![Frame 1053 curls from the selector, trimap, RVM, ViTMatte and three-model fusion](docs/images/fusion.png)](docs/images/fusion.png)
@@ -220,6 +244,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
 | Measure motion | `trackers` lists native methods. `track_points` probes landmarks. `track` propagates one or more Béziers and reports uncertain frames. |
 | Get a mask | `assist` runs a registered helper or model profile and `trace` fits an outline to its result. |
+| Track and refine | `refine` runs ordered passes with editable tracks, trimap previews, edge stabilization and final composites. See `guide refinement` and `schema recipe`. |
 | Combine models | `fuse` writes a new matte, disagreement maps and a trimap. Use `guide fusion` to choose controls. |
 | Project a cleanup | `surface` accepts a saved mesh or a registered solver. Use `guide surface` to interpret the camera and data passes. |
 | Check the result | Start with `matte_check` and `{"all":true,"compact":true}`. Use `preview` on a full-resolution crop and `qc` to expand temporal warnings. |
@@ -255,7 +280,7 @@ Use absolute paths to the installed executable and shot directory. This example 
 }
 ```
 
-Clients without a skill loader can call `guide` with `workflow`, `shot-planning`, `tools`, `tracking`, `matte-qc`, `fusion`, `surface` or `practice` as the section.
+Clients without a skill loader can call `guide` with `workflow`, `shot-planning`, `tools`, `tracking`, `matte-qc`, `fusion`, `refinement`, `surface` or `practice` as the section.
 
 </details>
 
@@ -365,10 +390,11 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 | --- | --- | --- |
 | `chroma` | Rough green or blue dominance key | Built in |
 | `guided` | Refine a matte against plate luminance | Built in |
-| `sam3` | Segment matching objects from text | [Setup](docs/sam.md) · [SAM 3 weights](https://huggingface.co/facebook/sam3/tree/main) |
-| `sam2` | Follow an instance from a box | [Setup and all sizes](docs/sam.md) · [SAM 2.1 Large](https://huggingface.co/facebook/sam2.1-hiera-large/tree/main) |
+| `sam3` | Track text matches or selected instance IDs | [Setup](docs/sam.md) · [SAM 3 weights](https://huggingface.co/facebook/sam3/tree/main) |
+| `sam2` | Track from a mask, box or clicks, or interpolate manual prompts | [Setup and all sizes](docs/sam.md) · [SAM 2.1 Large](https://huggingface.co/facebook/sam2.1-hiera-large/tree/main) |
 | `corridorkey2` | Green or blue screen, soft alpha, optional hints | [Setup](docs/corridorkey.md) · [CorridorKey 2.0 weights](https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main) |
 | `vitmatte` | Edge coverage from a plate and trimap | [Setup](docs/vitmatte.md) · [Small model](https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main) |
+| `mematte` | High-resolution trimap refinement with a tiled decoder | [Setup](docs/mematte.md) · [MEMatte weights](https://github.com/linyiheng123/MEMatte#results) |
 | `surface` solvers | Perspective GNM or orthographic MediaPipe | [GNM Head and GLR](docs/gnm.md) · [MediaPipe](docs/face-mesh.md) |
 | `comfy-birefnet` | Foreground extraction through ComfyUI | [Setup](docs/backends.md) · [BiRefNet v2 weights](https://huggingface.co/Comfy-Org/BiRefNet-v2/tree/main/background_removal) |
 | External masks | Import PNG or RGBA EXR sequences | [MatAnyone 2](https://github.com/pq-yang/MatAnyone2) · [Sammie-Roto](https://github.com/Zarxrax/Sammie-Roto) · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
@@ -377,7 +403,7 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 
 ### Use your own backend
 
-One build supports offline tools, executable helpers, ComfyUI graphs and synchronous HTTP APIs. Pass a trusted profile file at launch. MCP callers pick a registered name with `assist`. They cannot supply a new server URL or workflow. Each network job sends **one RGB image per frame** across the whole shot. Check the destination, retention and cost before using real footage.
+One build supports offline tools, executable helpers, ComfyUI graphs and synchronous HTTP APIs. Pass a trusted profile file at launch. MCP callers pick a registered name with `assist` or `refine`. They cannot supply a new server URL or workflow. Each network pass sends **one RGB image per processed frame** plus a grayscale guide for trimap profiles. Check the destination, retention and cost before using real footage.
 
 ```sh
 profiles="$PWD/examples/backends/profiles.json"

@@ -39,6 +39,8 @@ Read `reached`, `stopped`, `low_confidence` and `scores`. A high inlier count an
 
 With `dry_run`, set `preview_frame` to a frame inside the range for a PNG of the proposed combined matte over the plate, up to 1280 pixels on the long side. On the CLI use `--dry-run --preview-frame 1013 --output proposal.png`. A withheld solve or unreached frame returns `preview_unavailable`.
 
+For a [staged matte](tools.md#refine-one-target), transfer the tested motion settings to `recipe.tracks`. Each entry needs `id`, `from` and `to`. Keep the project and revision on the outer `refine` call. Omit preview, dry-run, detail and strict flags. The recipe runs tracks in order, rejects partial results and saves editable poses in `tracked.roto`. Split each solve at confirmed cuts and target absences.
+
 Repeat the verified request without `dry_run` and `preview_frame` to save. Both directions preserve all existing keys, including previous automated results. A retry should start on a fresh copy or remove only the unwanted keys. `strict` withholds the whole pass on early loss. Otherwise the verified prefix can be saved. Read `written` for the number of keys actually committed and `revision` before the next edit.
 
 ## Control drift between poses

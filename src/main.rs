@@ -16,6 +16,7 @@ mod media;
 mod model;
 mod motion;
 mod motion_qc;
+mod refine;
 mod render;
 mod store;
 mod surface;
@@ -109,6 +110,17 @@ enum Action {
     },
     /// Combine a semantic matte with soft detail or export a refiner trimap.
     Fuse(fusion::Fuse),
+    /// Track, clean, refine, stabilize and composite a matte in a new directory.
+    Refine {
+        #[command(flatten)]
+        request: Box<refine::Refine>,
+        /// JSON recipe file, see guide refinement.
+        #[arg(long, conflicts_with = "json")]
+        recipe: Option<PathBuf>,
+        /// Inline JSON recipe.
+        #[arg(long)]
+        json: Option<String>,
+    },
     /// Export animated mesh, camera, normals, UVs and reference-frame ST maps.
     Surface(surface::Surface),
     /// List model sources and registered helpers.
@@ -123,7 +135,7 @@ enum Action {
     Qc(Qc),
     /// Check topology, edge quality, temporal stability and optional reference agreement.
     MatteCheck(matte_check::Check),
-    /// Print JSON Schema for .roto projects or edit arrays.
+    /// Print JSON Schema for .roto projects, edit arrays or a refinement recipe.
     Schema {
         #[arg(default_value = "project")]
         kind: String,
@@ -221,6 +233,19 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             request.run()?
         }
         Action::Fuse(p) => p.run()?,
+        Action::Refine {
+            mut request,
+            recipe,
+            json,
+        } => {
+            if let Some(path) = recipe {
+                request.recipe = serde_json::from_slice(&fs::read(path)?)?;
+            }
+            if let Some(raw) = json {
+                request.recipe = serde_json::from_str(&raw)?;
+            }
+            request.run()?
+        }
         Action::Surface(p) => p.run()?,
         Action::Models => helpers::list(),
         Action::Guide(p) => p.run()?,
@@ -231,7 +256,8 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
         Action::Schema { kind } => match kind.as_str() {
             "project" => json!(schemars::schema_for!(model::Project)),
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
-            _ => anyhow::bail!("choose project or edits"),
+            "recipe" => json!(schemars::schema_for!(refine::Recipe)),
+            _ => anyhow::bail!("choose project, edits or recipe"),
         },
         Action::Serve { project, port } => {
             viewer::serve(&project, port)?;

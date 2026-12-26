@@ -1,0 +1,5 @@
+{
+  "passes": [{"mode":"detail","channel":"detail","band":{"erode":80,"dilate":112}}],
+  "stabilize":{"mode":"symmetric","edge_width":5,"strength":0.83,"max_correction":0.20,"preserve_contour":true},
+  "shutter":0
+}

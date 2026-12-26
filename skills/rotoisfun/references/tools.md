@@ -64,7 +64,7 @@ A compact example of MCP `apply` arguments follows. Replace sample coordinates w
 
 ## Use soft coverage
 
-Check `models` for registered executables and inference profiles. A ComfyUI or HTTP profile sends one RGB image for every project frame. Check approval for the destination and costs first. Choose the profile by `helper` name in `assist` and use only its allowed options. Use the rotoisfun-dev skill to add providers. With matching local weights, call `assist` with helper `sam3` and options `{"text":"bicycle"}`, `sam2` and `{"box":[100,200,500,700]}`, or `corridorkey2` and `{}`. Supply an id, channel, project and revision. The built-in `chroma` accepts `{"screen":"blue"}` or `{"screen":"green"}`. Keep the generated .rotoisfun media directory.
+Check `models` for registered executables and inference profiles. A ComfyUI or HTTP profile sends one RGB image per processed frame and a grayscale guide for trimap profiles. Check approval for the destination, pixels and cost first. Choose the profile by `helper` name in `assist` and use only its allowed options. Use the rotoisfun-dev skill to add providers. With matching local weights, call `assist` with helper `sam3` and options `{"text":"bicycle"}`, `sam2` and `{"box":[100,200,500,700]}`, or `corridorkey2` and `{}`. Supply an id, channel, project and revision. The built-in `chroma` accepts `{"screen":"blue"}` or `{"screen":"green"}`. Keep the generated .rotoisfun media directory.
 
 For an exported matte from Sammie-Roto or another tool, use this edit with matching dimensions and numbering. Use component `luma` for grayscale, `alpha` for RGBA. Raster layers are below all vector operations. To extract an editable outline, call `trace` with a new id. Set `mute_raster` when evaluating only the new vector. Split off empty frames, holes and disjoint parts manually.
 
@@ -73,6 +73,73 @@ For an exported matte from Sammie-Roto or another tool, use this edit with match
 ```
 
 For a rough full-shot raster, try the built-in `guided` helper with `{"raster":"rough","radius":5,"epsilon":0.001}` and the same output channel. It fits coverage to local plate luminance and disables the original layer. Check for background texture leaking into the edge, especially on similarly bright surfaces. Disable the new result and re-enable the original if worse. Compare the [guided filtering paper](https://pubmed.ncbi.nlm.nih.gov/23599054/).
+
+## Refine one target
+
+After `assess`, visual review and `plan`, use `guide refinement` for the stage contract or `rotoisfun schema recipe` for valid fields. Start with a short comparison. Pick a **new output directory** for each run. Use the current source revision. The shot needs a linked plate and an enabled `base` channel. With a `selector` helper, give `base` an unused name instead. Recipe channel references use enabled source channels. Spline tracks refer to shape IDs.
+
+This MCP `refine` call tests a trimap without loading a model. Assume an existing channel named `person`. The overlay should cover both sides of the hairline, flyaways and moving gaps through the curls. Check several frames at 1:1.
+
+```json
+{
+  "project":"shot.roto","revision":3,"base":"person","first":1010,"last":1018,
+  "output":"person-test",
+  "recipe":{"passes":[{"mode":"trimap","band":{"erode":4,"dilate":10,"overlay":0.65}}]}
+}
+```
+
+In the CLI, save only the inner `recipe` object as `edge.json`. Use the same input and range.
+
+```sh
+rotoisfun refine shot.roto --revision 3 --base person --first 1010 --last 1018 --output person-test --recipe edge.json
+rotoisfun preview person-test/pass01_overlay.roto --frame 1014 --view plate --max 0 --output guide.png
+rotoisfun preview person-test/stages.roto --frame 1014 --channel pass01_trimap --view alpha --max 0 --output change.png
+```
+
+White marks the input's 50% contour. Green and cyan mark inner and outer unknown pixels. Magenta identifies painted unknowns. Adjust the widths to the measured edge. To reach a few distant hairs, add a separate animated channel to `band.unknown`. Use `outside_only:true` to limit that extra region to the outside. Reducing the inner width can save a narrow foreground core. For a known opaque interior or clear background, set `band.core` or `band.background` to independent control channels.
+
+**Choose a source.** Keep an existing good track. To propagate a tested pose inside a recipe, add a track such as `"tracks":[{"id":"door","method":"planar","from":1010,"to":1018}]`. First use `track` with `dry_run:true`. A lost recipe track aborts the bake. Split tracks at cuts and absences. For a helper selector use one of these alternatives.
+
+- SAM 2.1 can use a rough channel as a mask. With `"selector":{"helper":"sam2","seed":"rough","options":{"frame":1014}}` it propagates from that frame in both directions. For multiple conditioning frames, put `"keyframes":[{"frame":1012,"mask":"seed"},{"frame":1016,"points":[[305,159],[373,177]],"labels":[1,0]}]` in `options` instead. Include at least one key per visible segment. Labels 1 and 0 mark foreground and background. Boxes and clicks use pixels relative to the padded crop, clipped at plate bounds.
+- SAM 3 can follow the leftmost reference subject with `"selector":{"helper":"sam3","options":{"text":"person","frame":1014,"indices":[0]}}`. Omit `indices` for all instances. An optional `score_threshold` gates object scores. Check ID changes and missing detections. Use a single visible segment for an explicit reference frame.
+- On a confirmed screen, test `"selector":{"helper":"corridorkey2"}` on display-ready footage and `"passes":[{"mode":"raw"}]` to preserve soft coverage. Review each split independently.
+
+**Separate the problems.** Use a `trimap` pass to inspect and return the input unchanged. To confine binary cleanup to an animated face region, try `"cleanup":{"region":"face","fill_holes":8}`. Inspect the result against the neighboring curls. If auto propagation swaps subjects, try SAM 2 with `manual:true` and matching box or click keyframes. This solves each frame independently. Check temporal stability again.
+
+**Refine in order.** A first `raw` pass uses leveled source alpha, `hard` uses binary cleanup and the default `guided` fits that binary edge to plate color. For fractional inputs, start directly with `native`, `detail` or `model` to use the prepared matte. These three modes can repeat. Each builds a new trimap from the preceding result. Test each addition against the previous pass. Use the simplest sequence that retains real detail.
+
+For example, the following recipe mixes a second soft estimate named `key`, refines its edges with registered MEMatte, protects a reviewed pose during temporal filtering and removes a foreground pole. This assumes channels `person`, `key`, `flyaways` and `pole` already exist and the full test range is visible. Replace the model with `vitmatte` or an authorized trimap backend if needed. The pipeline supplies the guide automatically. Omit `stabilize` for the spatial comparison.
+
+```json
+{
+  "passes":[
+    {"mode":"detail","channel":"key","band":{"amount":0.6,"erode":4,"dilate":10}},
+    {"mode":"model","inference":{"helper":"mematte"},
+     "band":{"erode":3,"dilate":6,"unknown":"flyaways","overlay":0.65}}
+  ],
+  "pins":[1014],
+  "stabilize":{"mode":"symmetric","strength":0.4,"max_correction":0.1,"preserve_contour":true},
+  "composite":[{"channel":"pole","op":"holdout"}]
+}
+```
+
+Use `cuts` for first frames after cuts and ordered inclusive `absent` pairs for complete disappearance. A pin keeps the finished alpha during stabilization. Final composites still apply in list order, except on absent frames.
+
+For measured changes in defocus, try `"finish_keys":[{"frame":1010,"finish":{"feather":0.3}},{"frame":1018,"finish":{"feather":1.2}}]`. Finish settings interpolate linearly. Set all desired controls at each key. Omitted controls use defaults. Feather is Gaussian sigma in pixels. Match motion blur separately with recipe `samples` and `shutter` when rendering moving splines.
+
+**Diagnose the first bad stage.** Inspect `report.json` and the per-frame rows in `frames.jsonl`. Preview a named channel in `stages.roto`. Its combined alpha contains diagnostic layers.
+
+| Signal | Check and action |
+| --- | --- |
+| Wrong subject or missing section | Compare `selector`, `raw`, `hard` and `prepared`. Correct the reference prompt, track, crop or cleanup before widening the band. |
+| `selection.unexpected_empty` | Check identity, exits, cuts and missing input coverage at `selection.first_empty`. Do not replace missing coverage by spreading neighboring alphas. |
+| `weak_guide_count`, `fallback_count` or `peak_disagreement` | Open the flagged frame and crop. Check `pass01_trimap` for missing foreground or background and `pass01_delta` for input versus estimate. Model passes also save `pass01_estimate`. A fallback can retain the base despite missing detail. Repeat for later passes. |
+| `review.peak_correction`, lost gaps or lag | Compare `finished`, `stable` and `correction`. Symmetric mode needs both neighbors. Causal mode uses previous stabilized coverage. Check `stabilization.skipped` for cuts, coverage jumps and missing neighbors. Pin real events, raise sensitivity or reduce strength if movement is damped. |
+| Errors only in `final` | Check the order, polarity and timing of `composite` channels. A holdout multiplies by one minus the occluder's alpha. Subtract removes coverage by arithmetic difference. |
+
+Enable `recipe.motion_aware` on difficult shots for a plate-based check of the final matte per visible segment. Read `review.motion.first_review` and `first_pulses` separately. Inspect the flagged tiles and the per-segment motion records in `frames.jsonl`. A supported peak can coexist with a pulse elsewhere. This review does not modify the output.
+
+Use `tracked.roto` for spline revisions. Run `matte_check` and motion-aware `qc` on `refined.roto` over the actual bake range, then review the `final` channel against the plate. A subrange can retain earlier project frame numbers for movie timing. Preserve the bake directory and original linked media. Use the final PNG16 luma sequence when attaching the approved pass to a split project. Keep the artist source separate.
 
 ## Combine model outputs
 

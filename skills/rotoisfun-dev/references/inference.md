@@ -1,6 +1,6 @@
 # Configure or extend inference
 
-All routes produce a raster via `assist`. Choose a named profile for a compatible server or a registered executable for a custom runtime. Read `docs/backends.md` for the current transport contract and `docs/helpers.md` for the executable contract. Start with `BIN` set to the absolute path of the tested build and run commands at the checkout root.
+Use `assist` to attach a helper raster to a project, or `refine` to run a staged job in a separate directory. Choose a named profile for a compatible server or a registered executable for a custom runtime. Read `docs/backends.md` for the current transport contract and `docs/helpers.md` for the executable contract. Start with `BIN` set to the absolute path of the tested build and run commands at the checkout root.
 
 ## ComfyUI
 
@@ -75,6 +75,34 @@ For MCP call `assist` with an object. Replace the revision in either example wit
 
 Run `matte_check` on that channel and inspect edge crops, including partial coverage. Keep the hidden `.rotoisfun/` directory with the shot. Profile changes take effect after server restart. If a new native transport is required, follow the [development reference](development.md) and test with local fixtures before live calls.
 
+
+## Connect a refinement stage
+
+Decide the model's job from its required inputs. On a real plate follow the artist's `assess`, `assess_page`, `plan` workflow before inference. Inspect registered helpers via `models` with the same startup flags as the MCP server. Compare scope, retention and cost for RGB, guide pixels and all repeated passes before using a provider.
+
+| Model input | Recipe placement | Test |
+| --- | --- | --- |
+| Plate and optional prompt | `selector` with an unused `base` name | Check SAM 2.1 keyframes or SAM 3 identity through crossings. For CorridorKey 2 compare raw coverage around transparent edges. A profile with one image input can serve as selector. |
+| RGB and three-level trimap | `passes[].mode="model"` with `inference.helper` | Use a registered `vitmatte`, `mematte` or custom refiner. A profile must expose `trimap:true` in `models.backends`. Check fractional values in the unknown band and polarity of known regions. |
+| Already aligned matte in the project | `passes[].mode="detail"` with `channel` | Check plate timing, alpha direction and matching subject. Look at the disagreement crop before blending. |
+
+For ComfyUI use a second Load Image node specified by `trimap_node`. Its IMAGE output carries the grayscale guide. Convert a color channel to a mask if needed. For HTTP set a distinct `trimap_field` for a second base64 PNG or multipart file. See `docs/backends.md` for profile examples. Each network pass makes a job per processed frame. Use a local executable for a model carrying state over multiple frames.
+
+For a custom executable, follow `helpers/vitmatte.py` or `helpers/mematte.py`. Each invocation covers one continuous visible segment. Read the disabled luma raster named by `options.trimap` and validate every member as a source-sized grayscale PNG8 containing only 0, 128 and 255. Preserve known black and white pixels exactly. Return finite alpha for unknowns in plate order, using the supplied frame numbers. Keep the checkpoint path and executable configuration in the trusted launch environment. Load weights once per invocation and keep diagnostics off stdout.
+
+For a SAM 2.1 selector, `selector.seed` names a source channel. It becomes a private PNG16 raster with ID `seed`. With multiple `options.keyframes`, reference it as `"mask":"seed"` in mask prompts. The pipeline filters prompts per segment. Include at least one key per visible interval. A helper's `crop` is [left, top, width, height]. The requested `padding` is clipped at plate edges. Prompts are local to the resulting rectangle. Return that exact size. Cropped selector coverage is clear outside the crop. Model passes restrict the blend to the inference rectangle. Enable `srgb` only for a linear input that needs the transfer on its RGB8 proxy.
+
+For a guided profile named `comfy-refiner`, use a disposable linked synthetic plate with an enabled `subject` selector. Run the following only after approving the server. Replace the range and revision with those of the fixture. The pipeline creates and binds the guide. Keep `options.trimap` out of the recipe. A standalone `assist` instead requires an existing project raster ID in that option.
+
+```sh
+"$BIN" --backends "$PROFILES" refine shot.roto --base subject --revision 1 \
+  --first 1001 --last 1003 --output guided-v1 \
+  --json '{"passes":[{"mode":"model","inference":{"helper":"comfy-refiner"},"band":{"overlay":0.65}}]}'
+"$BIN" preview guided-v1/pass01_overlay.roto --frame 1002 --view plate --max 0 --output guide.png
+"$BIN" matte-check guided-v1/refined.roto --channel final --first 1001 --last 1003
+```
+
+Inspect `pass01_trimap`, `pass01_estimate`, `pass01_delta` and `pass01` separately in `stages.roto`. A valid bake can retain selector pixels when the estimate fails. Investigate `weak_guide_count`, `fallback_count` and `peak_disagreement` before judging the backend. Run `python3 -B tests/test_backends.py`, `python3 -B tests/test_sam.py` and `python3 -B -m unittest discover -s tests -p 'test_*matte.py'` with dependencies installed. Test real checkpoint quality separately on authorized material. See [pipeline checks](development.md#test-a-refinement-change).
 
 ## Multi-model and geometry workflows
 

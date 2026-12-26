@@ -14,7 +14,20 @@ Decide **what white means** for each requested matte. A car outline for a grade 
 | `medium` | Perspective change, local deformation, mild blur or uneven backing with usable detail | Bracket the change with good poses. Probe motion or test a key and inspect its weakest edge. |
 | `hard` | Fine gaps, transparency, strong blur, foreground crossing, loss of contrast or uncertain identity | Inspect at 1:1, separate passes and set manual constraints. Test the most difficult frames before committing the run. |
 
-Confirm suspected cuts against flashes, whip pans and occlusion. Break tracks and reset temporal models at actual cuts. Check `trackers` and `models.available`. Registration alone cannot verify weights, runtime or quality. Keep footage local unless authorized. `assist` processes the whole project. For a short test or cut, prepare an aligned project for that range. A movie always starts at decoded frame zero, so trim it first or extract numbered frames.
+Confirm suspected cuts against flashes, whip pans and occlusion. Break tracks and reset temporal models at actual cuts. Check `trackers` and `models.available`. Registration alone cannot verify weights, runtime or quality. Keep footage local unless authorized.
+
+## Route the plan into a test
+
+Use [`refine`](tools.md#refine-one-target) or `guide refinement` for one target on a linked plate. Copy confirmed shot starts into `cuts` and that target's fully hidden intervals into `absent`. Partial occlusion needs an animated holdout. The plan does not populate these fields automatically. Choose a short range around the hardest event, with visible handles on both sides. Restrict recipe frames to that range. `refine` preserves movie timing on subranges. A standalone `assist` processes the full project, so testing a later movie section that way requires an aligned extract.
+
+| Observed edge | First test | Evidence for the next step |
+| --- | --- | --- |
+| Clean car, architecture or rigid product | Dry-run a track, then render the spline with measured shutter samples and a `raw` pass. | Correct panel drift on the spline. For a jagged binary selector, compare `guided` on lettering, openings and specular highlights. |
+| Curls, fabric, spokes or soft defocus | Track identity with splines or SAM. Inspect a `native` band overlay before running a `model` pass or mixing an existing soft `detail` channel. | Check the narrowest gaps, faintest strands and fastest edge. Paint missing unknown regions locally. Keep distinct foreground and background samples for the model. |
+| Sky through foliage | Establish white sky, exclude reflections, then test a narrow `detail` or `model` band through the trees. | Check thin dark branches against bright sky and keep moving birds separate. A broad cleanup can close the holes between leaves. |
+| Green or blue backing, glass or a supplied soft matte | Preserve the fractional estimate with `raw`. Compare it against a local band correction only where the key fails. | Check transmission, contact shadows, hair and matching wardrobe. Avoid adding shutter blur to baked coverage. |
+
+Compare these tests on the same frames. Add temporal correction only after confirming chatter against the plate. A stable edge in the wrong place needs a new guide or track. Use separate jobs if the subject or required processing changes across a cut.
 
 ## Match the tool to each edge
 
@@ -30,7 +43,7 @@ Track the frame and seals as rigid parts. Separate the aperture, occupants, tran
 
 Use anchored splines for opaque limbs. Try bidirectional `flow` between keyed poses for a sleeve or cheek. Keep eyes separate from skin. Tag `blink` and review the eyes on every frame at full size around closure. Key one- and two-frame reveals directly. Use perspective tracking only where the image supports a plane. Label the visible aperture `absent` at true closure and check that nested irises vanish with it. For curls, mesh or frayed edges, use tracked roto, a SAM 2 box or SAM 3 text to select the subject. Check identity through crossings.
 
-Use a soft alpha from a screen key or [human video matting](https://github.com/PeterL1n/RobustVideoMatting) when available. Alternatively generate a trimap with `fuse`, keep gaps and flyaways unknown, then run registered [ViTMatte](https://huggingface.co/docs/transformers/model_doc/vitmatte). Fuse selector and detail for the **same target**. A whole-person matte needs additional separation for a hair split. Keep solid corrections inside opaque regions. Inspect curls over the collar and gaps against the plate. Avoid tracing strands into a solid outline.
+Use a soft alpha from a screen key or [human video matting](https://github.com/PeterL1n/RobustVideoMatting) when available. For a trimap pass, keep gaps and flyaways unknown and try registered [ViTMatte](https://huggingface.co/docs/transformers/model_doc/vitmatte) or [MEMatte](https://github.com/linyiheng123/MEMatte). Fuse selector and detail for the **same target**. A whole-person matte needs additional separation for a hair split. Keep solid corrections inside opaque regions. Inspect curls over the collar and gaps against the plate. Avoid tracing strands into a solid outline.
 
 ### Natural sky
 

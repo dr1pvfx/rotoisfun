@@ -62,22 +62,7 @@ impl Frame {
 
     /// A coverage-only, full-resolution grayscale split for a matte reader.
     pub fn gray_png(&self, path: &Path, channel: &str) -> Result<()> {
-        let data: Vec<u16> = self
-            .plane(channel)?
-            .par_iter()
-            .map(|a| (a * 65535. + 0.5) as u16)
-            .collect();
-        let image =
-            image::ImageBuffer::<image::Luma<u16>, _>::from_raw(self.width, self.height, data)
-                .context("invalid PNG dimensions")?;
-        let mut file = BufWriter::new(File::create(path)?);
-        image.write_with_encoder(PngEncoder::new_with_quality(
-            &mut file,
-            CompressionType::Fast,
-            FilterType::Up,
-        ))?;
-        file.flush()?;
-        Ok(())
+        gray_png(path, self.width, self.height, self.plane(channel)?)
     }
     /// One flat part containing premultiplied white RGBA and named alpha planes.
     pub fn exr(&self, path: &Path) -> Result<()> {
@@ -112,6 +97,23 @@ impl Frame {
         .to_file(path)?;
         Ok(())
     }
+}
+
+pub(crate) fn gray_png(path: &Path, width: u32, height: u32, plane: &[f32]) -> Result<()> {
+    let data: Vec<u16> = plane
+        .par_iter()
+        .map(|a| (a * 65535. + 0.5) as u16)
+        .collect();
+    let image = image::ImageBuffer::<image::Luma<u16>, _>::from_raw(width, height, data)
+        .context("invalid PNG dimensions")?;
+    let mut file = BufWriter::new(File::create(path)?);
+    image.write_with_encoder(PngEncoder::new_with_quality(
+        &mut file,
+        CompressionType::Fast,
+        FilterType::Up,
+    ))?;
+    file.flush()?;
+    Ok(())
 }
 
 /// Shutter is centered on the sample time and measured in source frames.

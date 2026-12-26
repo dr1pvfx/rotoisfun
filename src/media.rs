@@ -450,13 +450,24 @@ impl Review<'_> {
             plate(p, frame)?
         };
         if view != "plate" {
-            let r = render::render(p, frame as f64, samples, shutter)?;
+            // A baked review project may hold dozens of full-resolution planes.
+            // Decode only the named stages for an isolated preview or comparison.
+            let draw = |q: &Project, a: &str, b: &str| {
+                if a == "alpha" || b == "alpha" {
+                    return render::render(q, frame as f64, samples, shutter);
+                }
+                let mut subset = q.clone();
+                subset.rasters.retain(|r| r.channel == a || r.channel == b);
+                subset.shapes.retain(|s| s.channel == a || s.channel == b);
+                render::render(&subset, frame as f64, samples, shutter)
+            };
+            let second = compare.unwrap_or(channel);
+            let same = reference.is_none() && matches!(view, "difference" | "overlap");
+            let r = draw(p, channel, if same { second } else { channel })?;
             let plane = r.plane(channel)?;
             match view {
                 "difference" | "overlap" => {
-                    let other = reference
-                        .map(|q| render::render(q, frame as f64, samples, shutter))
-                        .transpose()?;
+                    let other = reference.map(|q| draw(q, second, second)).transpose()?;
                     let b = other
                         .as_ref()
                         .unwrap_or(&r)

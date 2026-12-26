@@ -1,5 +1,7 @@
 # Combining masks into a soft matte
 
+For multiple passes, tracked selectors, automatic trimap handoff, edge stabilization and final composites, use [staged refinement](refinement.md). The single-pass `fuse` command below also works without a linked plate when color fitting is off.
+
 Use `fuse` when two tools agree on **who to keep** but disagree on the boundary. A tracked spline or segmentation can identify the actor while a matting model estimates partial coverage through curls, fabric and motion blur. Simply adding the mattes would increase density wherever they overlap.
 
 ## Choose a source for each decision

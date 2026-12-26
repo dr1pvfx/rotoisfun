@@ -149,23 +149,14 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn solve(self) -> Result<(Value, Option<Vec<u8>>)> {
-        let start = Instant::now();
-        let mut p = load(&self.project)?;
-        check(&p, self.revision)?;
-        if let Some(f) = self.preview_frame {
-            ensure!(
-                self.dry_run && (self.from.min(self.to)..=self.from.max(self.to)).contains(&f),
-                "preview_frame requires dry_run and a frame inside the track"
-            );
-        }
+    fn propagate(&self, p: &mut Project) -> Result<Value> {
         if let Some(limit) = self.max_disagreement {
             ensure!(
                 self.bidirectional && limit.is_finite() && limit > 0.,
                 "max_disagreement requires bidirectional and a positive pixel limit"
             );
         }
-        let mut v = if self.method == Method::Translation {
+        if self.method == Method::Translation {
             ensure!(
                 self.also.is_empty()
                     && self.exclude.is_empty()
@@ -176,10 +167,23 @@ impl Track {
                     && self.tolerance == tolerance(),
                 "translation only supports one patch. Choose method auto, similarity, affine, planar or flow for optical flow controls"
             );
-            track::track(&mut p, &self.id, self.from, self.to, self.search)?
+            track::track(p, &self.id, self.from, self.to, self.search)
         } else {
-            spline::run(&mut p, &self)?
-        };
+            spline::run(p, self)
+        }
+    }
+
+    pub fn solve(self) -> Result<(Value, Option<Vec<u8>>)> {
+        let start = Instant::now();
+        let mut p = load(&self.project)?;
+        check(&p, self.revision)?;
+        if let Some(f) = self.preview_frame {
+            ensure!(
+                self.dry_run && (self.from.min(self.to)..=self.from.max(self.to)).contains(&f),
+                "preview_frame requires dry_run and a frame inside the track"
+            );
+        }
+        let mut v = self.propagate(&mut p)?;
         let count = v["written"].as_u64().unwrap_or(0);
         v["proposed"] = json!(count);
         let withheld = !v["stopped"].is_null() && (self.strict || self.bidirectional);
@@ -346,5 +350,92 @@ impl Run for TrackPoints {
             json!({"revision":p.revision,"backend":self.backend,"from":self.from,"to":self.to,"reached":f,
             "first_lost":lost,"samples":samples,"elapsed_ms":start.elapsed().as_millis()}),
         )
+    }
+}
+
+/// Strict, in-memory equivalent of track for staged matte jobs. Never saves
+/// into the caller's project and never accepts a partial propagation.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TrackPass {
+    id: String,
+    from: i32,
+    to: i32,
+    #[serde(default = "auto_method")]
+    method: Method,
+    #[serde(default)]
+    backend: Backend,
+    #[serde(default)]
+    also: Vec<String>,
+    region: Option<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+    #[serde(default = "radius")]
+    search: u32,
+    #[serde(default = "budget")]
+    features: usize,
+    #[serde(default = "tolerance")]
+    tolerance: f32,
+    #[serde(default)]
+    bidirectional: bool,
+    max_disagreement: Option<f32>,
+}
+fn auto_method() -> Method {
+    Method::Auto
+}
+
+impl TrackPass {
+    pub(crate) fn run(
+        self,
+        p: &mut Project,
+        first: i32,
+        last: i32,
+        cuts: &std::collections::BTreeSet<i32>,
+        absent: &[[i32; 2]],
+    ) -> Result<Value> {
+        let lo = self.from.min(self.to);
+        let hi = self.from.max(self.to);
+        ensure!(
+            lo >= first && hi <= last && lo < hi,
+            "track outside requested interval or empty"
+        );
+        ensure!(
+            cuts.range(lo + 1..=hi).next().is_none(),
+            "track across a cut, split it at the boundary"
+        );
+        ensure!(
+            absent.iter().all(|&[a, b]| b < lo || a > hi),
+            "track inside an absent interval"
+        );
+        let q = Track {
+            project: PathBuf::new(),
+            revision: p.revision,
+            id: self.id,
+            from: self.from,
+            to: self.to,
+            method: self.method,
+            backend: self.backend,
+            also: self.also,
+            region: self.region,
+            exclude: self.exclude,
+            search: self.search,
+            features: self.features,
+            tolerance: self.tolerance,
+            bidirectional: self.bidirectional,
+            max_disagreement: self.max_disagreement,
+            strict: true,
+            dry_run: false,
+            preview_frame: None,
+            detail: false,
+        };
+        let mut v = q.propagate(p)?;
+        ensure!(
+            v["stopped"].is_null(),
+            "tracking failed on {:?}: {}",
+            q.id,
+            v["stopped"]
+        );
+        v["method"] = json!(q.method);
+        Ok(v)
     }
 }
