@@ -14,3 +14,7 @@ __pycache__/
 /delivery/
 node_modules/
 .env
+
+# Local showcase outputs
+/coast-run/
+/arch.png

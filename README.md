@@ -1,35 +1,97 @@
-# rotoisfun
+<p align="center">
+  <img src="docs/images/wordmark.svg" width="100%" alt="rotoisfun — Rotoscoping for agents and artists">
+</p>
 
-Animated Bézier rotoscoping for artists and their agents. A Rust executable runs the CLI, a native stdio MCP server and a local browser workspace. All three edit the same versioned `.roto` file.
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#connect-an-agent">MCP &amp; CLI</a> &nbsp;·&nbsp;
+  <a href="docs/workspace.md">Spline editor</a> &nbsp;·&nbsp;
+  <a href="#helpers-and-model-downloads">Models</a> &nbsp;·&nbsp;
+  <a href="#deliver">Nuke &amp; Flame</a>
+</p>
 
-> Rotoscope the cyclist in plate.mov from frame 1001. Keep the rider and bike on separate mattes. Cut out the foreground fence, keep the gaps between spokes open and match the motion blur. Deliver the editable project, split EXRs and a Nuke script. Flag uncertain frames.
+## Why this exists
 
-Give a vision-capable agent the [rotoisfun skill](skills/rotoisfun/SKILL.md) and access to the footage. The agent interprets the assignment, inspects actual images, operates the tools, checks the results and chooses corrections. The core works offline without model weights. Text-prompted segmentation, box tracking and neural screen keying are optional local helpers.
+**“Fix the front wheel arch on frame 1007.”** A small roto note should take a small amount of context. An LLM needs to see that edge, find the right curve, move a handle and check the frames on either side.
 
-## Build from source
+rotoisfun gives a vision agent direct access to the shot through **native MCP or a JSON CLI**. It can request a scaled preview, read a single pose in full-resolution coordinates and commit just the changed points. You can pick up those same animated Béziers in a browser. One Rust executable runs all three interfaces against the same `.roto` file.
 
-Use a current stable Rust toolchain. Install FFmpeg and ffprobe on PATH for video and DPX. There are no prebuilt releases, model files or sample plates in this repository.
+> Roto car 27. Give me the paint, side glass and tires as separate mattes. Leave the window open on the paint pass. Keep the ground shadow out.
+
+[![Car 27 in the rotoisfun workspace at frame 1025, with the bodywork spline selected and its animation keys below](docs/images/coast-run.png)](docs/images/coast-run.png)
+
+| [![Wheel arch and hood close-up with Bézier handles and adjacent key poses](docs/images/coast-detail.png)](docs/images/coast-detail.png) | [![Isolated white bodywork matte with black window and wheel openings](docs/images/coast-matte.png)](docs/images/coast-matte.png) |
+| --- | --- |
+| **1007 · Check the curve**<br>Blue and orange show the neighboring keys. Look for drift where the arch meets the tire. | **1025 · Check the split**<br>Isolate `paint`. The glass and tires have their own channels, so the openings stay black. |
+
+*Coast Run* is an original illustration. These screenshots come from the running editor. The [scene generator](examples/showcase/coast.cjs) draws the plate and seeds the editable curves from the same outlines.
+
+<details>
+<summary><b>Recreate Coast Run</b> &nbsp;·&nbsp; 49 frames &nbsp;·&nbsp; 1920 × 1080 &nbsp;·&nbsp; 24 fps &nbsp;·&nbsp; 5 splines</summary>
+
+After the [quick start](#quick-start), use Node.js and Playwright from the checkout. Choose a new destination directory. The generator writes the illustrated JPEG sequence and project locally.
+
+```sh
+npm install --no-save --package-lock=false playwright
+npx playwright install chromium
+node examples/showcase/coast.cjs coast-run
+rotoisfun serve coast-run/coast.roto
+```
+
+Select **Bodywork**, jump to frame **1007** and press **O** for onion skins. In **Matte**, choose **paint** to check the window cutout. To see the same pose through the CLI, run these in a second terminal.
+
+```sh
+rotoisfun inspect coast-run/coast.roto --id Bodywork --frame 1007
+rotoisfun preview coast-run/coast.roto --frame 1007 --view overlay --output arch.png
+rotoisfun export coast-run/coast.roto --channel paint --output delivery/paint.mask
+```
+
+</details>
+
+## Quick start
+
+Build from source with stable Rust. The included pendulum project works offline with no footage or model downloads. Install FFmpeg and ffprobe on your PATH for video and DPX.
 
 ```sh
 git clone https://github.com/dr1pvfx/rotoisfun.git
 cd rotoisfun
 cargo install --locked --path .
-rotoisfun --help
-```
-
-Try an animated two-channel project with no extra downloads. Open the private loopback URL printed by the last command, choose **Matte** and scrub the timeline.
-
-```sh
 cp examples/pendulum.roto demo.roto
-rotoisfun render demo.roto --format exr --output demo-exr --samples 8 --shutter 0.5
 rotoisfun serve demo.roto
 ```
 
-The [workspace guide](docs/workspace.md) covers pen and tangent editing, marquee selection, transform handles, onion skins, retiming, channel previews, undo and stale-save recovery. Unsaved drafts approximate vector coverage. Save to view the Rust composite, including raster layers.
+Open the private local URL printed by the server. Scrub the timeline, drag a tangent and save. Switch to **Matte** to see the Rust render. The [workspace guide](docs/workspace.md) covers drawing, point selection, transforms, retiming, undo and stale saves.
 
 ## Connect an agent
 
-For a project-scoped MCP service, use an absolute path to the executable and a directory containing the shot and its media. Adjust the paths before adding this entry to an MCP client.
+Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the shot and a brief. The agent makes the creative decisions. The [roto practice guide](skills/rotoisfun/references/roto-practice.md) covers shape breakdown, occlusions, motion blur, edge checks and when to ask for review.
+
+| What the agent needs | What it can request |
+| --- | --- |
+| Find the edge | `preview` returns the plate, an overlay or a matte at a chosen frame and size. |
+| Read just enough geometry | `inspect` returns a shot summary or one shape sampled at a frame. |
+| Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
+| Get a first pass | `track` follows a patch, `assist` runs a registered helper and `trace` fits an outline to a mask. |
+| Check the result | `qc` flags coverage changes. Review edges over black and white, then `render` or `export`. |
+
+### Codex
+
+From the checkout, link the skill and register the server. Replace the shot directory with an absolute path that contains the media and projects.
+
+```sh
+mkdir -p "$HOME/.codex/skills"
+ln -s "$PWD/skills/rotoisfun" "$HOME/.codex/skills/rotoisfun"
+codex mcp add rotoisfun -- "$(command -v rotoisfun)" mcp --root /absolute/path/to/shots
+```
+
+Start a new session and give it a shot-specific brief like this one.
+
+> $rotoisfun Roto the cyclist in plate.mov starting at 1001. Split rider and bicycle. Hold out the fence, keep gaps between spokes open and match the motion blur. Deliver the editable project, split EXRs and a Nuke script. Flag uncertain frames.
+
+<details>
+<summary><b>Configure another MCP client</b></summary>
+
+Use absolute paths to the installed executable and shot directory. This example limits the server to six render threads.
 
 ```json
 {
@@ -42,24 +104,14 @@ For a project-scoped MCP service, use an absolute path to the executable and a d
 }
 ```
 
-For Codex, run these from the checkout with your actual shot directory. The symlink keeps the skill up to date with the checkout.
+Clients without a skill loader can call `guide` with `workflow`, `tools` or `practice` as the section.
 
-```sh
-mkdir -p "$HOME/.codex/skills"
-ln -s "$PWD/skills/rotoisfun" "$HOME/.codex/skills/rotoisfun"
-codex mcp add rotoisfun -- "$(command -v rotoisfun)" mcp --root /absolute/path/to/shots
-```
+</details>
 
-Start a new session and give it the brief above, prefixed with `$rotoisfun`. Clients without a skill loader can call `guide` with `workflow`, `tools` or `practice` as the section. CLI-only agents can use `rotoisfun guide tools` and `rotoisfun schema edits`. The [agent recipes](skills/rotoisfun/references/tools.md) include a complete cubic key and examples of plate review, motion work, mask import, QC and delivery. The [practice guide](skills/rotoisfun/references/roto-practice.md) includes the training references.
+<details>
+<summary><b>Work from the terminal</b> &nbsp;·&nbsp; init, preview, edit, track and check a shot</summary>
 
-| Task | Tools |
-| --- | --- |
-| Understand the brief and inspect visual evidence | `init`, `inspect`, `preview`, `guide` |
-| Build, track and correct a matte | `apply`, `track`, `trace` |
-| Discover or invoke installed helpers | `models`, `assist` |
-| Check a range and deliver | `qc`, `render`, `export` |
-
-## Work from the terminal
+Use `rotoisfun guide tools` for [recipes](skills/rotoisfun/references/tools.md) and `rotoisfun schema edits` for the full edit vocabulary.
 
 ```sh
 rotoisfun init shot.roto --source plate.mov --first 1001 --brief "Visible red sign. Exclude the post."
@@ -83,6 +135,8 @@ rotoisfun qc shot.roto --channel hero --samples 8
 
 Review and refine the full shot before exporting. A coverage scan flags suspicious changes. It cannot recognize a wrong subject, matte chatter or missed hair.
 
+</details>
+
 ## Helpers and model downloads
 
 Run `rotoisfun models` for the machine-readable catalog and available registrations. Registration identifies an executable. It does not check the runtime, GPU or weights. Review each publisher's terms and access requirements before using a model.
@@ -100,19 +154,25 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 
 ## Deliver
 
+| Destination | What you get |
+| --- | --- |
+| [Nuke](docs/hosts.md#nuke) | A native `.nk` graph with editable Roto curves, per-channel outputs and Read nodes for baked rasters. |
+| [Flame GMask Tracer](docs/hosts.md#flame-gmask-tracer) | An ASCII `.mask` setup with named, animated splines and Bézier handles. Use **Load Node** on a GMask Tracer. |
+| [Flame Batch](docs/hosts.md#autodesk-flame-batch) | A Python builder with one Tracer setup per vector channel and combined and split EXRs. Run it inside Flame to save a native `.batch`. |
+| [OpenEXR](docs/hosts.md#reference-mattes) | Premultiplied white RGBA half with combined alpha and named planes such as `paint.A`, `wheels.A` and `glass.A`. |
+| PNG | Straight white RGBA16 with linear coverage in alpha. Select a split with `--channel`. |
+
+Try the handoffs on the two-channel project from the quick start.
+
 ```sh
-rotoisfun render shot.roto --output delivery/png --format png --samples 8 --shutter 0.5
-rotoisfun render shot.roto --output delivery/exr --format exr --samples 8 --shutter 0.5
-rotoisfun export shot.roto --output delivery/shot.nk
-rotoisfun export shot.roto --output delivery/shot.py --samples 8 --shutter 0.5
+rotoisfun export demo.roto --output delivery/demo.nk
+rotoisfun export demo.roto --channel ring --output delivery/ring.mask
+rotoisfun export demo.roto --output delivery/demo.py --samples 8 --shutter 0.5
+rotoisfun render demo.roto --output delivery/exr --format exr --samples 8 --shutter 0.5
+rotoisfun render demo.roto --output delivery/png --format png --channel ring
 ```
 
-* **PNG** writes straight white RGBA16 with linear coverage in alpha. Choose a split with `--channel hero`.
-* **OpenEXR** writes premultiplied white RGBA half with combined alpha and named planes such as `hero.A` unless one channel is selected.
-* **Nuke** receives a native `.nk` graph with editable Roto curves, animated Grade and Blur approximations, per-channel outputs and Read nodes for baked rasters. Set host motion blur in Nuke.
-* **Flame** receives a Python Batch builder with combined and split EXR sequences. Running it in Flame creates a new group and saves a native `.batch`. It hands off rendered clips. Editable GMask geometry is outside this exporter.
-
-Follow the [host handoff guide](docs/hosts.md) and keep the generated media directories with the scripts. Commercial host validation and live inference with third-party checkpoints are pending. The automated tests use file checks, simulated hosts and predictor doubles.
+**Check the handoff.** Keep generated media beside the scripts. A standalone `.mask` carries vectors only. Feather is approximate, XOR needs rebuilding in Flame and host motion blur needs setup. Compare with the rendered EXRs. Tests cover generated files and simulated hosts. Live validation in Flame and Nuke and inference with third-party checkpoints are still pending.
 
 ## Parallel jobs and project files
 

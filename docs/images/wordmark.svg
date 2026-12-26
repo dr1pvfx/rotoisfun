@@ -1,0 +1,49 @@
+<svg viewBox="0 0 1280 216" width="1280" height="216" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="name desc">
+  <title id="name">rotoisfun</title>
+  <desc id="desc">Rotoscoping for language models and artists. Three poses of a cubic spline over a keyframe timeline.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#c6d6ee" opacity=".19"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop stop-color="#191c21" offset=".36"/><stop stop-color="#191c21" stop-opacity="0" offset=".7"/>
+    </linearGradient>
+    <linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#c5f47c" stop-opacity=".17"/><stop offset="1" stop-color="#c5f47c" stop-opacity="0"/>
+    </linearGradient>
+    <path id="arc" d="M624 157C766 157 764 47 919 47S1074 157 1216 157"/>
+    <path id="key" d="M0 -7L7 0 0 7 -7 0Z"/>
+    <pattern id="ticks" width="24" height="10" patternUnits="userSpaceOnUse">
+      <path d="M0 0V10" stroke="#8f99a5" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="216" rx="18" fill="#191c21"/>
+  <rect x="540" width="732" height="216" rx="18" fill="url(#grid)"/>
+  <rect width="1280" height="216" rx="18" fill="url(#fade)"/>
+  <g transform="translate(46 34) scale(3.35)" fill="#c5f47c">
+    <path d="M4.5 26.5 8 11.5C10.7 1 32 2.5 26.8 15 23.6 22.8 9 23 9.5 17 10 11.6 18 18 22 26" stroke="#c5f47c" stroke-width="3.5" fill="none"/>
+    <path d="M2 24h5v5H2zm17.5 0h5v5h-5zM6 8h5v5H6z"/>
+  </g>
+  <text x="164" y="119" font-family="Helvetica Neue,Helvetica,Arial,sans-serif" font-weight="800" font-size="100" letter-spacing="-6" fill="#f3f5f6">rotoisfun</text>
+  <text x="55" y="173" font-family="SFMono-Regular,Consolas,Liberation Mono,monospace" font-size="20" letter-spacing="2.15" fill="#c5f47c">ROTOSCOPING FOR AGENTS AND ARTISTS</text>
+  <g fill="none" stroke-width="2" stroke-dasharray="7 7" opacity=".8">
+    <path stroke="#64bffc" d="M552 157C694 157 692 47 847 47S1002 157 1144 157"/>
+    <path stroke="#ffb57d" d="M696 157C838 157 836 47 991 47S1146 157 1288 157"/>
+  </g>
+  <path d="M624 157C766 157 764 47 919 47S1074 157 1216 157V185H624Z" fill="url(#wash)"/>
+  <use href="#arc" fill="none" stroke="#c5f47c" stroke-width="3.5"/>
+  <path d="M764 47H1074M624 157H766M1074 157H1216" stroke="#aab1bb" stroke-width="1.8"/>
+  <g fill="#fafbff" stroke="#191c21" stroke-width="2">
+    <circle cx="764" cy="47" r="6"/><circle cx="1074" cy="47" r="6"/>
+    <circle cx="766" cy="157" r="6"/><circle cx="1074" cy="157" r="6"/>
+  </g>
+  <g stroke="#191c21" stroke-width="2" fill="#c5f47c">
+    <rect x="617" y="150" width="14" height="14"/><rect x="912" y="40" width="14" height="14"/>
+    <rect x="1209" y="150" width="14" height="14"/>
+  </g>
+  <path d="M624 185H1216" stroke="#89939e"/>
+  <rect x="624" y="178" width="592" height="6" fill="url(#ticks)"/>
+  <use href="#key" x="624" y="185" fill="#64bffc"/>
+  <use href="#key" x="919" y="185" fill="#c5f47c"/>
+  <use href="#key" x="1216" y="185" fill="#ffb57d"/>
+</svg>
