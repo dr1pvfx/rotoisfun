@@ -24,6 +24,7 @@ mod refine;
 mod render;
 mod review_gif;
 mod sample_key;
+mod source_render;
 mod store;
 mod surface;
 mod temporal;

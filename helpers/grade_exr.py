@@ -21,7 +21,15 @@ import PyOpenColorIO as ocio
 # https://docs.acescentral.com/specifications/acescg/
 _AP1 = (.713, .293, .165, .830, .128, .044, .32168, .33767)
 _AP0 = (.7347, .2653, .0, 1., .0001, -.077, .32168, .33767)
-_PRIMARIES = {"ACEScg": _AP1, "ACES - ACEScg": _AP1,
+_REC709 = (.64,.33,.30,.60,.15,.06,.3127,.329)
+_REC2020 = (.708,.292,.170,.797,.131,.046,.3127,.329)
+_P3 = (.68,.32,.265,.69,.15,.06,.3127,.329)
+_PRIMARIES = {"Rec.1886 Rec.709 - Display": _REC709, "sRGB - Display": _REC709,
+              "Gamma 2.2 Rec.709 - Display": _REC709, "Linear Rec.709 (sRGB)": _REC709,
+              "Display P3 - Display": _P3, "Linear P3-D65": _P3,
+              "Rec.2100-PQ - Display": _REC2020, "Rec.2100-HLG - Display": _REC2020,
+              "Rec.1886 Rec.2020 - Display": _REC2020, "Linear Rec.2020": _REC2020,
+              "ACEScg": _AP1, "ACES - ACEScg": _AP1,
               "ACES2065-1": _AP0, "ACES - ACES2065-1": _AP0}
 
 
@@ -121,7 +129,7 @@ def _channels(spec, layer, channels):
     return list(channels)
 
 
-def read_source(path, *, subimage=0, layer="", channels=None):
+def read_source(path, *, subimage=0, layer="", channels=None, color_reader=None):
     """Decode a local beauty once and pass the result unchanged to write_frame."""
     options = oiio.ImageSpec()
     options.attribute("oiio:UnassociatedAlpha", 1)
@@ -144,8 +152,10 @@ def read_source(path, *, subimage=0, layer="", channels=None):
                     part=spec.get_string_attribute("oiio:subimagename"),
                     pixel_aspect=spec.get_float_attribute("PixelAspectRatio", 1.0),
                     unassociated=bool(spec.get_int_attribute("oiio:UnassociatedAlpha")))
+        if color_reader:
+            info["color_tags"] = color_reader(spec,path)
         # Preserve timing, never unrelated AOVs, private comments or stale color tags.
-        fields = ("smpte:TimeCode", "framesPerSecond", "chromaticities", "ocio:colorspace")
+        fields = ("smpte:TimeCode", "framesPerSecond", "chromaticities", "ocio:colorspace", "colorInteropID")
         attrs = {a.name: (a.type, a.value) for a in spec.extra_attribs if a.name in fields}
         indices = [spec.channelnames.index(n) for n in names]
 
@@ -243,7 +253,7 @@ def _write(path, fields, display, data, aspect, attrs, precision, compression, v
 def write_frame(path, planes, *, source=None, precision="half", config="ocio://default",
                 input_space=None, target_space=None, alpha="associated", subimage=0,
                 layer="", channels=None, origin=(0, 0), pixel_aspect=1.0, packs=None,
-                verify=True, compression="zip", fps=None):
+                verify=True, compression="zip", fps=None, source_space=None):
     """Write a flat multilayer float EXR plus optional RGB mask packs.
 
     For file input, source display geometry and PAR take precedence. Keep
@@ -315,9 +325,20 @@ def write_frame(path, planes, *, source=None, precision="half", config="ocio://d
         transform = dict(metadata, associated=associated)
         target = metadata["target_space"]
         attrs.pop("chromaticities", None)
+        attrs.pop("colorInteropID", None)
         if target in _PRIMARIES:
             attrs["chromaticities"] = ("float[8]", _PRIMARIES[target])
         attrs["ocio:colorspace"] = ("string", target)
+    elif beauty is not None and source_space:
+        # Preserve decoded RGB. Storage colorimetry describes the original
+        # encoding, never the transient model display or mask data.
+        # A supplied source space can override incorrect upstream metadata.
+        # Keep a single authoritative encoding when relabelling.
+        attrs.pop("colorInteropID", None)
+        attrs.pop("chromaticities", None)
+        attrs["ocio:colorspace"] = ("string", source_space)
+        if source_space in _PRIMARIES:
+            attrs["chromaticities"] = ("float[8]", _PRIMARIES[source_space])
     if (beauty is not None and precision == "half"
             and (beauty.min() < -65504 or beauty.max() > 65504)):
         raise ValueError("Beauty exceeds finite half range. Choose float precision")

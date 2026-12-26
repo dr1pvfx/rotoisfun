@@ -78,6 +78,47 @@ def read(path, depth):
         image.close()
 
 
+def check_movie(call, root):
+    """Verify a trimmed, tagged HDR movie with a nonzero project origin."""
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        return "skipped (FFmpeg unavailable)"
+    tags = ["-color_range", "tv", "-colorspace", "bt2020nc", "-color_trc", "smpte2084",
+            "-color_primaries", "bt2020"]
+    data = np.full((4, 3, 32, 64), 512, dtype="<u2")
+    for i in range(len(data)):
+        data[i, 0] = np.roll(np.linspace(0, 1023, 64), 4 * i)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv444p10le",
+                    "-s", "64x32", "-r", "24", *tags, "-i", "pipe:0", "-c:v", "ffv1",
+                    "-strict", "-2", *tags, "pq.mkv"], input=data.tobytes(), cwd=root,
+                   timeout=30, check=True)
+    auto = call("init", project="auto-pq.roto", source="pq.mkv", first=FIRST, last=LAST + 1)
+    require(auto["model_view"]["kind"] == "pq2020" and auto["fps"] == 24,
+            "Automatic PQ movie preparation lost the display or frame rate")
+    proxy = call("ocio", action="prepare", source="pq.mkv", first=FIRST, last=LAST,
+                 movie_start=1, output="pq-view")
+    require(proxy["model_view"]["kind"] == "pq2020", "PQ metadata ignored")
+    _, a = read(root / "auto-pq.model" / "plate.1002.png", oiio.UINT16)
+    _, b = read(root / "pq-view" / "plate.1001.png", oiio.UINT16)
+    np.testing.assert_array_equal(a, b)
+    call("init", project="pq.roto", **proxy["init"])
+    result = call("render", project="pq.roto", output="pq-out", format="exr",
+                  source_rgba=True, exr_float=True, first=FIRST + 1, last=LAST)
+    for frame in range(FIRST + 1, LAST + 1):
+        image = oiio.ImageInput.open(str(root / "pq-out" / f"matte.{frame}.exr"))
+        require(image, "Cannot reopen HDR master")
+        try:
+            names = list(image.spec().channelnames)
+            samples = image.read_image(oiio.FLOAT)
+        finally:
+            image.close()
+        y = (data[frame - FIRST + 1, 0].astype(np.float32) - 64) / 876
+        for k in "RGB":
+            np.testing.assert_array_equal(samples[:, :, names.index(k)], y)
+        np.testing.assert_array_equal(samples[:, :, names.index("A")], 1)
+        np.testing.assert_array_equal(samples[:, :, names.index("alpha.A")], 0)
+    return result["verified_files"]
+
+
 def run_checks(rpc, root, config, inspection, rgb, keys, cmd):
     def call(tool, **kwargs):
         reply = rpc("tools/call", {"name": tool, "arguments": kwargs})
@@ -103,9 +144,15 @@ def run_checks(rpc, root, config, inspection, rgb, keys, cmd):
     part, = details["subimages"]
     require(part["display_window"] == DISPLAY and part["data_window"] == [-4, 31, *BOX]
             and part["layers"] == ["beauty"], "Unexpected EXR part or window")
-    display, view = details["default_display"], details["default_view"]
+    display, view = (details["recommended_sdr"][k] for k in ("display", "view"))
+    require(display == "Rec.1886 Rec.709 - Display" and "SDR" in view, "Incorrect model display")
+    original_rgb = rgb.copy()
+    auto = call("init", project="auto.roto", **args, layer="beauty", input_space="ACEScg")
+    require(auto["model_view"]["display"] == display and auto["model_view"]["view"] == view
+            and auto["last"] == LAST, "Automatic model proxy lost its display or range")
+    require("scene." not in (root / "auto.roto").read_text(), "Original filename exposed to model project")
     proxy = call("ocio", action="prepare", **args, last=LAST, output="prepared", layer="beauty",
-                 input_space="ACEScg", display=display, view=view, alpha="associated")
+                 input_space="ACEScg", alpha="associated")
     geometry = proxy["render"]
     require(geometry["exr_origin"] == DISPLAY[:2]
             and abs(geometry["pixel_aspect"] - PIXEL_ASPECT) < 1e-6,
@@ -136,6 +183,8 @@ def run_checks(rpc, root, config, inspection, rgb, keys, cmd):
         expected[y:y + BOX[1], x:x + BOX[0]] = rgb
         _, prepared = read(png, oiio.UINT16)
         np.testing.assert_allclose(prepared, expected * 65535, atol=2, rtol=0)
+        _, init_pixels = read(root / "auto.model" / rec["file"], oiio.UINT16)
+        np.testing.assert_array_equal(prepared, init_pixels)
         content = call("preview", project=project, frame=frame, view="plate", max=0)
         block = next(b for b in content if b.get("mimeType") == "image/png")
         image = root / "preview.png"
@@ -154,15 +203,43 @@ def run_checks(rpc, root, config, inspection, rgb, keys, cmd):
                "--verify", "--shutter", "0", "--exr-origin", *map(str, geometry["exr_origin"]),
                "--pixel-aspect", str(geometry["pixel_aspect"])], cwd=root, timeout=60))
     require(exported["verified_files"] == cli["verified_files"] == len(keys), "Unverified EXR output")
+    picture = call("render", project=project, output="picture", format="exr", exr_float=True,
+                   source_rgba=True, check_temporal=True, shutter=0)
+    require(picture["verified_files"] == len(keys) and picture["exr"]["source_rgba"], "Missing source RGBA")
     for frame, key in keys.items():
         x, y = key["points"][0]["p"]
         expected = np.zeros((HEIGHT, WIDTH), np.float32)
         expected[y:y + BOX[1], x:x + BOX[0]] = ALPHA
+        names, pixels = read(root / "picture" / f"matte.{frame}.exr", oiio.FLOAT)
+        for k in ("alpha.A", "panel.A", "A"):
+            np.testing.assert_array_equal(pixels[:, :, names.index(k)], expected)
+        for i, k in enumerate("RGB"):
+            original = np.zeros_like(expected)
+            original[y:y + BOX[1], x:x + BOX[0]] = original_rgb[:, :, i] * ALPHA
+            np.testing.assert_array_equal(pixels[:, :, names.index(k)], original)
         for folder in ("matte", "cli-matte"):
             names, pixels = read(root / folder / f"matte.{frame}.exr", oiio.FLOAT)
             for name in ("R", "G", "B", "A", "panel.A"):
                 np.testing.assert_array_equal(pixels[:, :, names.index(name)], expected)
-    return dict(config=details["config"], display=display, view=view, frames=scan["frames_scanned"],
+    # Stale and missing provenance must never promote an SDR proxy to picture master.
+    def rejected(name, message):
+        opts = dict(project=project, format="exr", output=name, source_rgba=True)
+        bad = rpc("tools/call", {"name": "render", "arguments": opts})
+        require(bad.get("isError") and message in bad["structuredContent"]["error"]
+                and not (root / name).exists(), f"Did not block {name}")
+
+    png = root / "prepared" / manifest["mapping"][0]["file"]
+    original = png.read_bytes()
+    png.write_bytes(original + b"changed")
+    rejected("proxy-replaced", "Model proxy changed")
+    png.write_bytes(original)
+    with (root / "scene.1001.exr").open("ab") as stream:
+        stream.write(b"changed")
+    rejected("source-replaced", "Original changed")
+    Path(proxy["manifest"]).unlink()
+    rejected("manifest-lost", "Missing color manifest")
+    return dict(source_rgba_verified=picture["verified_files"], movie_verified=check_movie(call, root),
+                config=details["config"], display=display, view=view, frames=scan["frames_scanned"],
                 outside_root_rejected=True, max_preview_error_8bit=max_error,
                 verified_files=exported["verified_files"], cli_verified_files=cli["verified_files"],
                 linear_alpha=ALPHA, **geometry)

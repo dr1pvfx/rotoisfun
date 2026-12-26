@@ -1,6 +1,8 @@
 /target/
 .DS_Store
 *.roto.lock
+# Generated working plates and private source mappings
+*.model/
 __pycache__/
 .venv/
 *.pyc

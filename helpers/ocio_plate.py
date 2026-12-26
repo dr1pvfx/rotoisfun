@@ -10,6 +10,10 @@ from pathlib import Path
 import sys
 import tempfile
 
+if __name__ == "__main__":
+    # -I drops the script path. Restore just the trusted embedded bundle.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 try:
     import numpy as np
     import OpenImageIO as oiio
@@ -17,12 +21,29 @@ try:
 except ImportError as exc:
     raise SystemExit(f"Install numpy, OpenImageIO and opencolorio in the plate environment: {exc}")
 
+import model_color
+
 MAX_REQUEST = 16 * 1024 * 1024
 MAX_PARTS = 256
 MAX_PIXELS = 134_217_728
 FIELDS = {
-    "action", "config", "files", "first", "output", "input_space", "display", "view",
-    "target_space", "exposure", "subimage", "layer", "channels", "alpha",
+    "action",
+    "config",
+    "files",
+    "first",
+    "output",
+    "input_space",
+    "display",
+    "view",
+    "target_space",
+    "exposure",
+    "subimage",
+    "layer",
+    "channels",
+    "alpha",
+    "movie",
+    "last",
+    "movie_start",
 }
 
 
@@ -52,8 +73,13 @@ def config_for(name):
     if name.startswith("ocio://"):
         # Resolve both default and the rolling cg/studio "latest" aliases.
         name = "ocio://" + config.getName()
-    info = dict(config=name, config_name=config.getName(), config_cache_id=config.getCacheID(),
-                ocio_version=ocio.GetVersion(), oiio_version=oiio.VERSION_STRING)
+    info = dict(
+        config=name,
+        config_name=config.getName(),
+        config_cache_id=config.getCacheID(),
+        ocio_version=ocio.GetVersion(),
+        oiio_version=oiio.VERSION_STRING,
+    )
     return config, info
 
 
@@ -107,42 +133,86 @@ def open_image(path):
 
 
 def windows(spec):
-    return dict(data_window=[spec.x, spec.y, spec.width, spec.height],
-                display_window=[spec.full_x, spec.full_y, spec.full_width, spec.full_height],
-                pixel_aspect=spec.get_float_attribute("PixelAspectRatio", 1.0),
-                part=spec.get_string_attribute("oiio:subimagename"))
+    return dict(
+        data_window=[spec.x, spec.y, spec.width, spec.height],
+        display_window=[spec.full_x, spec.full_y, spec.full_width, spec.full_height],
+        pixel_aspect=spec.get_float_attribute("PixelAspectRatio", 1.0),
+        part=spec.get_string_attribute("oiio:subimagename"),
+    )
 
 
 def describe(spec, index):
     # Avoid returning unbounded annotations, ICC blobs or embedded image payloads.
-    keep = ("oiio:ColorSpace", "oiio:UnassociatedAlpha", "chromaticities",
-            "acesImageContainerFlag", "adoptedNeutral", "whiteLuminance", "compression",
-            "framesPerSecond", "timeCode", "smpte:TimeCode", "Orientation")
+    keep = (
+        "oiio:ColorSpace",
+        "oiio:UnassociatedAlpha",
+        "chromaticities",
+        "acesImageContainerFlag",
+        "adoptedNeutral",
+        "whiteLuminance",
+        "compression",
+        "framesPerSecond",
+        "timeCode",
+        "smpte:TimeCode",
+        "Orientation",
+    )
     metadata = {k: v for k in keep if (v := spec.getattribute(k)) is not None}
     channels = list(spec.channelnames)
     layers = sorted({c.rpartition(".")[0] for c in channels})
-    return dict(subimage=index, channels=channels, layers=layers, deep=spec.deep,
-                format=str(spec.format), channel_formats=list(map(str, spec.channelformats)),
-                alpha_channel=spec.alpha_channel, metadata=metadata, **windows(spec))
+    return dict(
+        subimage=index,
+        channels=channels,
+        layers=layers,
+        deep=spec.deep,
+        format=str(spec.format),
+        channel_formats=list(map(str, spec.channelformats)),
+        alpha_channel=spec.alpha_channel,
+        metadata=metadata,
+        **windows(spec),
+    )
 
 
-def inspect(config, info, files):
+def inspect(config, info, files, req):
     if len(files) > 1:
         raise ValueError("Inspect one representative file at a time")
     default = config.getDefaultDisplay()
     parts = []
-    if files:
+    tags = None
+    if files and req.get("movie"):
+        import grade_prep
+
+        info["movie"] = grade_prep.probe_movie(local(files[0]))
+        tags = model_color.movie_tags(info["movie"])
+    elif files:
         with open_image(local(files[0])) as inp:
             while inp.seek_subimage(len(parts), 0):
                 if len(parts) == MAX_PARTS:
                     raise ValueError(f"More than {MAX_PARTS} parts")
-                parts.append(describe(inp.spec(), len(parts)))
-    return dict(**info, color_spaces=list(config.getColorSpaceNames()),
-                roles=dict(config.getRoles()), default_display=default,
-                default_view=config.getDefaultView(default) if default else "",
-                displays={d: list(config.getViews(d)) for d in config.getDisplays()},
-                builtins=["ocio://" + item[0] for item in ocio.BuiltinConfigRegistry().getBuiltinConfigs()],
-                subimages=parts)
+                item = describe(inp.spec(), len(parts))
+                item["color_tags"] = model_color.image_tags(inp.spec(), files[0])
+                if len(parts) == req.get("subimage", 0):
+                    tags = item["color_tags"]
+                parts.append(item)
+    try:
+        display, view = model_color.rec709_pair(config)
+        info["recommended_sdr"] = dict(display=display, view=view)
+    except ValueError as exc:
+        info["sdr_warning"] = str(exc)
+    if tags:
+        try:
+            _, info["model_view"] = model_color.plan(config, req, tags, processor_for)
+        except (ValueError, ocio.Exception) as exc:
+            info["model_warning"] = str(exc)
+    return dict(
+        **info,
+        color_spaces=list(config.getColorSpaceNames()),
+        roles=dict(config.getRoles()),
+        default_display=default,
+        default_view=config.getDefaultView(default) if default else "",
+        displays={d: list(config.getViews(d)) for d in config.getDisplays()},
+        builtins=["ocio://" + item[0] for item in ocio.BuiltinConfigRegistry().getBuiltinConfigs()],
+        subimages=parts,
+    )
 
 
 def pick_channels(spec, req):
@@ -156,9 +226,12 @@ def pick_channels(spec, req):
             selected.append(prefix + "A")
     elif req.get("layer"):
         raise ValueError("Choose layer or channels, not both")
-    if (not isinstance(selected, list) or len(selected) not in (3, 4)
-            or not all(isinstance(n, str) and n in names for n in selected)
-            or len(set(selected)) != len(selected)):
+    if (
+        not isinstance(selected, list)
+        or len(selected) not in (3, 4)
+        or not all(isinstance(n, str) and n in names for n in selected)
+        or len(set(selected)) != len(selected)
+    ):
         raise ValueError(f"Select distinct R,G,B[,A] channels from inspect, got {selected!r}")
     return selected
 
@@ -182,11 +255,17 @@ def read_selected(inp, index, spec, selected):
     return np.concatenate([read(i, i + 1) for i in indices], axis=2)
 
 
-def convert(inp, req, processor):
+def convert(inp, req, processor, path, tags):
     index = req.get("subimage", 0)
     if type(index) is not int or not 0 <= index < MAX_PARTS or not inp.seek_subimage(index, 0):
         raise ValueError("Invalid subimage index")
     spec = inp.spec()
+    current = model_color.image_tags(spec, path)
+    # An explicit interpretation can span containers (e.g. PNG then TIFF).
+    if req.get("input_space"):
+        current["format"] = tags["format"]
+    if current != tags:
+        raise ValueError("Color metadata or sample type changed. Split the shot")
     if spec.deep or spec.depth != 1:
         raise ValueError("Flatten deep or volume data to a 2D plate first")
     if spec.get_int_attribute("Orientation", 1) != 1:
@@ -208,38 +287,20 @@ def convert(inp, req, processor):
     alpha_mode = req.get("alpha", "associated")
     if alpha_mode not in ("associated", "straight", "ignore"):
         raise ValueError("alpha must be associated, straight or ignore")
-    associated = (len(names) == 4 and alpha_mode == "associated"
-                  and not spec.get_int_attribute("oiio:UnassociatedAlpha"))
+    associated = (
+        len(names) == 4
+        and alpha_mode == "associated"
+        and not spec.get_int_attribute("oiio:UnassociatedAlpha")
+    )
     info["unpremultiplied"] = associated
     data = read_selected(inp, index, spec, names if associated else names[:3])
-    sample = data[y0-y:y1-y, x0-x:x1-x]
-    rgb = np.ascontiguousarray(sample[:, :, :3])
-    if not np.isfinite(rgb).all():
-        raise ValueError("Non-finite RGB input")
-    if associated:
-        alpha = sample[:, :, 3]
-        if not np.isfinite(alpha).all():
-            raise ValueError("Non-finite alpha")
-        covered = alpha > 0
-        with np.errstate(over="raise"):
-            np.divide(rgb, alpha[:, :, None], out=rgb, where=covered[:, :, None])
-        rgb[~covered] = 0
-        del alpha
-    del data, sample
-    info["input_range"] = [float(rgb.min()), float(rgb.max())]
-    # Do not constrain scene values before OCIO or pass alpha through the view.
-    processor.applyRGB(rgb)
-    if associated:
-        rgb[~covered] = 0
-    if not np.isfinite(rgb).all():
-        raise ValueError("Non-finite RGB after OCIO")
-    info.update(below_zero=int(np.count_nonzero(rgb < 0)),
-                above_one=int(np.count_nonzero(rgb > 1)))
-    np.clip(rgb, 0, 1, out=rgb)
+    sample = data[y0 - y : y1 - y, x0 - x : x1 - x]
+    rgb, stats = model_color.view_rgb(sample, processor, associated)
+    info.update(stats)
     rgb *= 65535
     np.rint(rgb, out=rgb)
     canvas = np.zeros((height, width, 3), dtype=np.uint16)
-    canvas[y0-top:y1-top, x0-left:x1-left] = rgb
+    canvas[y0 - top : y1 - top, x0 - left : x1 - left] = rgb
     return canvas, info
 
 
@@ -261,46 +322,147 @@ def save_png(path, data):
     return digest.hexdigest()
 
 
+def movie_samples(path, meta, start, end, processor, alpha):
+    import grade_prep
+
+    associated = alpha == "associated" and meta["has_alpha"]
+    channels = list("RGBA" if meta["has_alpha"] else "RGB")
+    with closing(grade_prep.movie_frames(path, meta, start, end)) as frames:
+        for index, pixels in enumerate(frames, start):
+            rgb, stats = model_color.view_rgb(pixels, processor, associated)
+            detail = dict(
+                stats,
+                decode_index=index,
+                unpremultiplied=associated,
+                display_window=meta["display_window"],
+                data_window=meta["display_window"],
+                part="",
+                channels=channels,
+                subimage=0,
+                pixel_aspect=meta["pixel_aspect"],
+            )
+            yield path, np.rint(rgb * 65535).astype(np.uint16), detail
+
+
+def image_samples(files, req, processor, tags):
+    for filename in files:
+        path = local(filename)
+        with open_image(path) as inp:
+            data, detail = convert(inp, req, processor, path, tags)
+        yield path, data, detail
+
+
 def prepare(config, info, req, files):
     first = req.get("first", 1001)
-    if (not 1 <= len(files) <= 100_000 or type(first) is not int
-            or first < -10_000_000 or first + len(files) - 1 > 10_000_000):
-        raise ValueError("Expected 1 to 100000 files and a valid frame range")
-    processor, transform = processor_for(config, req)
+    if not files or type(first) is not int:
+        raise ValueError("Expected files and a first frame")
+    path = local(files[0])
+    if (path.parent / ".rotoisfun-proxy").exists():
+        raise ValueError(
+            "This is already a model proxy. Use its init fields or prepare from the original"
+        )
+    count = len(files)
+    alpha = req.get("alpha", "associated")
+    if alpha not in ("associated", "straight", "ignore"):
+        raise ValueError("Invalid alpha mode")
+    movie = None
+    if req.get("movie"):
+        import grade_prep
+
+        if count != 1 or req.get("layer") or req.get("channels") or req.get("subimage"):
+            raise ValueError("Use one movie without a layer or channel mapping")
+        movie = grade_prep.probe_movie(path)
+        grade_prep.check_window(movie["display_window"])
+        tags = model_color.movie_tags(movie)
+        start = req.get("movie_start", 0)
+        if type(start) is not int or not 0 <= start <= 100_000_000:
+            raise ValueError("Invalid movie_start")
+        if "last" in req:
+            count = req["last"] - first + 1
+        elif not movie["count"]:
+            raise ValueError("Unknown movie length. Set last explicitly")
+        else:
+            count = movie["count"] - start
+        if movie["count"] and start + count > movie["count"]:
+            raise ValueError("Requested range exceeds movie duration")
+        if "alpha" not in req and movie["unassociated"]:
+            alpha = "straight"
+    else:
+        with open_image(path) as inp:
+            if not inp.seek_subimage(req.get("subimage", 0), 0):
+                raise ValueError("Invalid subimage index")
+            tags = model_color.image_tags(inp.spec(), path)
+    if not 1 <= count <= 100_000 or first < -10_000_000 or first + count - 1 > 10_000_000:
+        raise ValueError("Expected 1 to 100000 frames and a valid range")
+    processor, transform = model_color.plan(config, req, tags, processor_for)
     output = local(req["output"], new=True)
     output.parent.mkdir(exist_ok=True, parents=True)
-    summary = dict(**info, **transform, source=str(output / "plate.####.png"),
-                   manifest=str(output / "manifest.json"), frames=len(files),
-                   first=first, last=first + len(files) - 1, alpha=req.get("alpha", "associated"),
-                   format="RGB16 PNG")
+    summary = {
+        **info,
+        **transform,
+        "source": str(output / "plate.####.png"),
+        "manifest": str(output / "manifest.json"),
+        "frames": count,
+        "model_view": transform,
+        "first": first,
+        "last": first + count - 1,
+        "alpha": alpha,
+        "format": "RGB16 PNG",
+    }
+    if movie:
+        summary["fps"] = movie["fps"]
+        samples = movie_samples(path, movie, start, start + count - 1, processor, alpha)
+    else:
+        samples = image_samples(files, req, processor, tags)
     records = []
-    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp, closing(samples):
         stage = Path(temp)
-        for frame, filename in enumerate(files, first):
-            try:
-                path = local(filename)
-                with open_image(path) as inp:
-                    data, detail = convert(inp, req, processor)
-                if records and any(detail[key] != records[0][key] for key in
-                                   ("display_window", "part", "pixel_aspect", "channels",
-                                    "unpremultiplied")):
+        try:
+            for frame, (filename, data, detail) in enumerate(samples, first):
+                if records and any(
+                    detail[key] != records[0][key]
+                    for key in ("display_window", "part", "pixel_aspect", "channels", "unpremultiplied")
+                ):
                     raise ValueError("Display window, pixel aspect, part or channels changed")
                 png = stage / f"plate.{frame:04d}.png"
                 digest = save_png(png, data)
-                records.append(dict(frame=frame, input=str(path), file=png.name,
-                                    sha256=digest, **detail))
+                stat = filename.stat()
+                records.append(
+                    dict(
+                        frame=frame,
+                        input=str(filename),
+                        file=png.name,
+                        sha256=digest,
+                        input_size=stat.st_size,
+                        input_mtime_ns=stat.st_mtime_ns,
+                        **detail,
+                    )
+                )
                 del data
-            except Exception as exc:
-                raise ValueError(f"Frame {frame}: {exc}") from exc
+        except Exception as exc:
+            raise ValueError(f"Frame {first+len(records)}: {exc}") from exc
+        if len(records) != count:
+            raise ValueError("Unexpected decoded frame count")
         first_frame = records[0]
-        summary.update(width=first_frame["display_window"][2], height=first_frame["display_window"][3],
-                       pixel_aspect=first_frame["pixel_aspect"], channels=first_frame["channels"],
-                       display_window=first_frame["display_window"], subimage=first_frame["subimage"],
-                       below_zero=sum(r["below_zero"] for r in records),
-                       above_one=sum(r["above_one"] for r in records))
+        summary.update(
+            width=first_frame["display_window"][2],
+            height=first_frame["display_window"][3],
+            pixel_aspect=first_frame["pixel_aspect"],
+            channels=first_frame["channels"],
+            display_window=first_frame["display_window"],
+            subimage=first_frame["subimage"],
+            below_zero=sum(r["below_zero"] for r in records),
+            above_one=sum(r["above_one"] for r in records),
+        )
+        # Mark generated proxies even if their manifest is accidentally removed.
+        # Refuse to use that SDR copy as a picture master in source_render.
+        (stage / ".rotoisfun-proxy").write_text("1\n", encoding="ascii")
         manifest = dict(**summary, schema=1, mapping=records)
-        (stage / "manifest.json").write_text(json.dumps(manifest, indent=2, allow_nan=False) + "\n",
-                                            encoding="utf-8")
+        (stage / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        if output.exists() or output.is_symlink():
+            raise ValueError("Use a new output directory")
         stage.rename(output)
     return summary
 
@@ -314,7 +476,7 @@ def run(request):
         raise ValueError("Expected a list of files")
     config, info = config_for(req.get("config", "ocio://default"))
     if req.get("action") == "inspect":
-        return inspect(config, info, files)
+        return inspect(config, info, files, req)
     if req.get("action") == "prepare":
         return prepare(config, info, req, files)
     raise ValueError("action must be inspect or prepare")

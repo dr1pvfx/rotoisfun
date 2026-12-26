@@ -165,12 +165,12 @@ def exercise(s, root):
     s.call("grade_prep", source="../outside.exr", dry_run=True, expect_error="outside")
     s.call("grade_prep", conform="edit.json", output="../escaped", expect_error="outside")
     dry = s.call("grade_prep", conform="edit.json", output="unused", dry_run=True)
-    require(dry["ready"] and dry["bits"] == 16 and dry["mode"] == "masks" and
+    require(dry["ready"] and dry["bits"] == 16 and dry["mode"] == "source" and
             dry["preset"] == "beauty" and not dry["packs"] and not dry["full_media"] and
             dry["frames"] == 2 and dry["preview"][0]["preset"] == "custom",
             "Incorrect grading defaults, custom override or dry run")
     require(not (root / "unused").exists(), "Dry run wrote an output")
-    base = s.call("grade_prep", conform="edit.json", output="base")
+    base = s.call("grade_prep", conform="edit.json", output="base", mode="masks")
     validate(base, root / "base", False)
     exr = next((root / "base").glob("*/master/*.exr"))
     args = dict(exr=str(exr), channels=["rim", "core"], crop=[0, 0, WIDTH, HEIGHT])

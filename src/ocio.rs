@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::OnceLock,
 };
@@ -23,7 +23,9 @@ pub fn register(python: Option<PathBuf>, config: Option<PathBuf>) -> Result<()> 
     // Preserve a venv's bin/python symlink. Resolving it loses pyvenv.cfg.
     let python = match python {
         Some(p) => std::path::absolute(p)?,
-        None => "python3".into(),
+        None => crate::grade::interpreter()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "python3".into()),
     };
     let config = config.map(std::fs::canonicalize).transpose()?;
     ensure!(
@@ -47,7 +49,54 @@ fn first() -> i32 {
     1001
 }
 fn builtin() -> String {
-    "ocio://default".to_owned()
+    "ocio://studio-config-latest".to_owned()
+}
+
+#[derive(Debug, Default, Args, Deserialize, JsonSchema)]
+pub struct ModelOptions {
+    /// Input encoding, e.g. ACEScg, ARRI LogC4, srgb, rec709, pq2020 or hlg2020. Default uses tags.
+    #[arg(long)]
+    pub input_space: Option<String>,
+    /// OCIO built-in config URI or show for the trusted startup config.
+    #[arg(long)]
+    pub config: Option<String>,
+    /// Source alpha convention. associated, straight or ignore.
+    #[arg(long)]
+    pub alpha: Option<String>,
+    /// Source RGB layer name for managed EXR.
+    #[arg(long)]
+    pub layer: Option<String>,
+    /// Source part number, zero-based.
+    #[arg(long)]
+    pub subimage: Option<u32>,
+}
+
+pub fn prepare_model(
+    source: &str,
+    first: i32,
+    last: Option<i32>,
+    output: &Path,
+    options: ModelOptions,
+) -> Result<Value> {
+    Ocio {
+        action: "prepare".into(),
+        source: Some(source.to_owned()),
+        first,
+        last,
+        output: Some(output.to_owned()),
+        config: options.config.unwrap_or_else(builtin),
+        input_space: options.input_space,
+        alpha: options.alpha,
+        layer: options.layer,
+        subimage: options.subimage.unwrap_or(0),
+        display: None,
+        view: None,
+        target_space: None,
+        exposure: 0.,
+        channels: None,
+        movie_start: None,
+    }
+    .run()
 }
 
 #[derive(Debug, Args, Deserialize, Serialize, JsonSchema)]
@@ -60,10 +109,13 @@ pub struct Ocio {
     #[arg(long, default_value_t=builtin())]
     #[serde(default = "builtin")]
     config: String,
-    /// Image or numbered sequence, using #### or %04d. Inspect reads the first frame.
+    /// Movie, image or sequence (#### or %04d). Inspect reads metadata and the model view.
     #[arg(long)]
     #[serde(skip_serializing)]
     source: Option<String>,
+    /// Movie decode index mapped to first. Defaults to zero.
+    #[arg(long)]
+    movie_start: Option<u32>,
     #[arg(long, default_value_t = 1001, allow_negative_numbers = true)]
     #[serde(default = "first")]
     first: i32,
@@ -142,17 +194,15 @@ impl Ocio {
                 "choose a new output directory"
             );
             self.output = Some(out);
-            ensure!(
-                self.input_space.is_some(),
-                "declare the input_space from plate provenance"
-            );
         } else {
             ensure!(
                 self.output.is_none() && self.last.is_none(),
                 "inspect takes one frame and no output"
             );
         }
+        let mut movie = false;
         if let Some(src) = &self.source {
+            movie = media::movie(std::path::Path::new(src));
             let last = self.last.unwrap_or(self.first);
             ensure!(
                 (-10_000_000..=10_000_000).contains(&self.first)
@@ -167,17 +217,26 @@ impl Ocio {
                     "set last for a numbered sequence"
                 );
                 ensure!(
-                    seq || last == self.first,
+                    movie || seq || last == self.first,
                     "use #### or %04d to prepare multiple frames"
                 );
             }
-            for n in self.first..=last {
+            for n in self.first..=if movie { self.first } else { last } {
                 let path = media::pattern(src, n)?;
                 ensure!(path.is_file(), "missing plate frame {n}");
                 files.push(path);
             }
         }
+        ensure!(
+            self.movie_start.is_none() || (movie && prepare),
+            "movie_start requires a movie and prepare"
+        );
+        let last = self.last;
         let mut req = serde_json::to_value(self)?;
+        if movie {
+            req["movie"] = json!(true);
+            req["last"] = json!(last);
+        }
         req["files"] = json!(files);
         Ok(req)
     }
@@ -193,7 +252,10 @@ impl Run for Ocio {
             "shorten plate paths or split the sequence"
         );
         let mut cmd = Command::new(&rt.python);
-        cmd.args(["-I", "-c", include_str!("../helpers/ocio_plate.py")])
+        let bundle = tempfile::tempdir()?;
+        crate::grade::bundle(bundle.path())?;
+        cmd.args(["-I", "-B"])
+            .arg(bundle.path().join("ocio_plate.py"))
             .env_remove("ROTOISFUN_OCIO_CONFIG")
             .env_remove("ROTOISFUN_ROOT")
             .stdin(Stdio::piped())
@@ -222,6 +284,9 @@ impl Run for Ocio {
             result["render"] = json!({"exr_origin":[result["display_window"][0],result["display_window"][1]],"pixel_aspect":result["pixel_aspect"]});
             result["init"] =
                 json!({"source":result["source"],"first":result["first"],"last":result["last"]});
+            if result["fps"].is_number() {
+                result["init"]["fps"] = result["fps"].clone();
+            }
         }
         Ok(result)
     }

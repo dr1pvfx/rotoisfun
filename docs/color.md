@@ -1,67 +1,82 @@
-# Managed plates and linear mattes
+# Rec.709 SDR for models, original RGBA for delivery
 
-Use the MCP tool `ocio` or the matching CLI before `init` for scene-linear EXRs, ACES, log or a show view. **The working plate is a display proxy.** Keep the original media and its processing manifest. Link the final alpha to the original in the compositor. Direct EXR reads remain available for unmanaged RGB, with a warning in the shot inventory. They can clip both highlights and negative values on the way to RGB8.
+Keep two paths through the shot. Use a fixed **100 nit Rec.709 SDR** image for tracking, analysis and inference. Reopen the original pixels for a picture master. Coverage, alpha and other data planes never go through a color transform. This also applies to [grading prep](grading.md), which makes the model copy in memory.
 
-## Set up once
+## Start a shot
 
-Install the optional Python stack in a dedicated environment. The Rust executable embeds the bridge. It runs only for this tool. Other workflows need none of these packages.
+Install NumPy, OpenImageIO and OpenColorIO in a dedicated Python environment for managed inputs. Movies need FFmpeg and ffprobe. Use the same interpreter for `--ocio-python` and `--grade-python` if it has the grading dependencies. When the former is omitted, the OCIO worker uses the grading interpreter if configured, otherwise `python3`. Both run locally in isolated mode.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install numpy OpenImageIO opencolorio
-rotoisfun --ocio-python "$PWD/.venv/bin/python" ocio inspect
+export ROTOISFUN_GRADE_PYTHON="$PWD/.venv/bin/python"
+rotoisfun ocio inspect --source plates/hero.mov
+rotoisfun init hero.roto --source plates/hero.mov --first 1001 --input-space "ARRI LogC4"
+rotoisfun inspect hero.roto
 ```
 
-Set `--ocio-python` in the MCP launch arguments too. The default executable is `python3` in isolated mode. On Windows use the environment's python.exe. To use a studio config, launch with `--ocio-config /absolute/path/config.ocio` and request `"config":"show"`. Approve the config, LUTs and context variables together. The server accepts built-in `ocio://` names or this one startup config. Media stays inside the MCP root. The optional helper runs locally.
-
-## Inspect the actual source
+With MCP, inspect the encoding first. The following requests are for `ocio`, then `init` on a confirmed scene-linear plate. Use the actual config returned by inspection.
 
 ```json
-{"action":"inspect","source":"plates/comp.####.exr","first":1001,"config":"ocio://default"}
+{"action":"inspect","source":"plates/comp.####.exr","first":1001,"input_space":"ACEScg"}
 ```
 
-Omit `source` to discover configs and transforms alone. Use the returned **resolved config** on the next call. The default changes with the OCIO release. Check roles, displays, views, part numbers, layers, names, data and display windows, alpha association, pixel aspect and available metadata. Confirm the input encoding with the show. ACEScg is linear AP1, ACES2065-1 is linear AP0, and ACEScct is a log encoding. An EXR suffix cannot establish the transform. Never process alpha, normals, depth, UV, Cryptomatte or IDs as picture RGB.
+```json
+{"project":"comp.roto","source":"plates/comp.####.exr","first":1001,"last":1080,"fps":24,"input_space":"ACEScg","layer":"beauty"}
+```
 
-## Prepare a fresh proxy
+Inspect `model_view`, `source_tags`, `resolved_by`, `recommended_sdr`, any `model_warning`, image parts, channels, alpha convention, aspect and windows. A generic container tag may describe the intended output monitor even when camera RGB is log. An explicit `input_space` from camera reports or the show wins. Do not infer the encoding from brightness or filename.
 
-This example uses the ACES 2.0 CG config available with OCIO 2.5 and newer. Use the actual display/view pair and config from inspection. For OCIO 2.4 the ACES 1.3 CG config can offer `ACES 1.0 - SDR Video` instead.
+## How inputs are interpreted
+
+| Input | Treatment before inference |
+| --- | --- |
+| LogC4, S-Log or another named camera space | Supply the exact scene input from the OCIO config. Use the studio config for camera transforms. |
+| ACEScg, ACES2065-1, ACEScct or other scene inputs | Apply the show’s Rec.709 SDR rendering view and BT.1886 display encoding. Keep negative samples and highlights until that transform. |
+| EXR | Prefer authored `colorInteropID`, `ocio:colorspace` and valid ACES container metadata. Matching chromaticities alone give a reported scene-linear assumption. Confirm the encoding before a master conversion. Ambiguous EXR and DPX require a declaration. |
+| PQ or HLG signal with BT.2020 primaries | Decode to display light, apply a fixed highlight shoulder and compress out-of-gamut colors toward neutral. No frame-by-frame exposure changes. |
+| Finished Rec.709 | Keep the SDR signal. There is no second scene rendering transform. Use `rec709` for explicitly finished SDR. |
+| sRGB, Display P3, gamma 2.2 or Rec.2020 SDR | Convert display colorimetry to Rec.709. Recognition covers supported video tags, PNG cICP, gamma, sRGB, recognized ICC descriptions and EXIF sRGB. Supply an approved input for other profiles. |
+| Ordinary untagged integer stills and movies | Assume display-ready SDR. Confirm untagged camera originals with the source owner. Use explicit input for log. |
+
+The shorthand names `srgb`, `displayp3`, `g22`, `sdr2020`, `pq2020`, `hlg2020` and `rec709` refer to **display** signals. Use scene-referred names for textures or camera signals. A matrix tag alone cannot identify transfer or gamut. The movie decoder uses the recorded matrix and range, with fallback assumptions reported in `source_tags`. It expands YUV at source precision without applying a display curve. Check the decode assumptions and any unusual chroma siting, orientation, VFR or camera RAW upstream. Unsupported YUV matrices require a rendered RGB plate. Model processing of HDR assumes a 1,000 nit HLG reference display or absolute PQ, with 203 nit reference white. The fixed shoulder is an inference choice. Preserve the original HDR for mastering.
+
+By default the studio config resolves to a versioned URI. Pin that URI for repeatability. Select a trusted local config and its LUTs at startup with `--ocio-config /absolute/path/config.ocio`, then use `config:"show"`. Built-in ACES 1.3 and 2.x views differ. The standard choice is `Rec.1886 Rec.709 - Display` with `ACES 1.0 - SDR Video` or `ACES 2.0 - SDR 100 nits (Rec.709)`. If a custom show lacks a clear pair, use `ocio prepare` with both `display` and `view` explicitly. Exposure in stops applies in the scene-linear role on the model branch only. An explicit `target_space` on `ocio prepare` overrides the model view and creates a bounded proxy. Only use such overrides when intended.
+
+## Proxy storage and review
+
+`init` automatically prepares EXR, DPX, tagged HDR, wide-gamut and other managed inputs under a new `PROJECT.model` folder. Untagged standard stills and regular Rec.709 movies may run directly. Force a consistent cached decode with `model_proxy` or `--model-proxy`. A project stores just the working plate. Registered inference helpers see the proxy. The original filenames, input stamps, transforms, proxy digests and mapping stay in a private adjacent manifest. Keep the originals online at the recorded paths. Moving a proxy alone does not move its sources.
+
+For a separate preparation pass use `ocio prepare`. This is also the route for explicit channel mapping, custom show views or a movie trim.
+
+```sh
+rotoisfun ocio prepare --source plates/hero.mov --input-space "ARRI LogC4" \
+  --movie-start 12 --first 1001 --last 1050 --output views/v01
+rotoisfun init hero-trim.roto --source 'views/v01/plate.####.png' --first 1001 --last 1050 --fps 24
+```
+
+- A movie decode index of 12 becomes project frame 1001 in this example. Default decode start is zero. Set `last` when the container lacks frame count. Sequence numbers are actual file numbers. Use the returned `init` fields and the correct FPS.
+- Choose one part with zero-based `subimage`, one prefix with `layer`, or exact ordered `channels:["left.R","left.G","left.B","left.A"]` with `ocio prepare`. Include A if the source master needs that channel. Flatten deep or volume data upstream.
+- Associated RGB is unpremultiplied only for the view. Transparent black stays black. Use `alpha:"straight"` for unassociated RGB or `"ignore"` to process RGB independently. Preserve raw RGB and A in the master.
+- The model sees display-window pixels at the original resolution, with moving data windows aligned and missing areas black. Coordinates start at the display’s top left. Non-square pixels stay in stored coordinates. The PNG cache is RGB16. Many readers consume RGB8.
+- Review saturated spill, highlights, deep shadows, thin gaps and motion edges. Inspect `above_one` and `below_zero` after processing and before final clipping. Some gamut mappings already bound the signal. Check cuts and mixed look changes. Prepare fresh proxies and reassess after changing the view. Do not apply a second sRGB transfer or a helper's linear input setting. Rebuild old unmanaged projects against the prepared sequence before inference.
+- Media and metadata stay within the MCP root. The grading worker also supports explicit read-only media roots. Keep private manifests off public servers.
+
+## Choose a master
+
+For a spline or raster project, use MCP `render` with the following fields to get original RGBA, combined `alpha.A` and named `split.A` channels. A single-channel request keeps just that named mask with RGBA.
 
 ```json
-{
-  "action":"prepare","source":"plates/comp.####.exr","first":1001,"last":1080,
-  "config":"ocio://cg-config-v4.0.0_aces-v2.0_ocio-v2.5",
-  "input_space":"ACEScg","display":"sRGB - Display",
-  "view":"ACES 2.0 - SDR 100 nits (Rec.709)","exposure":0,
-  "subimage":0,"alpha":"associated","output":"views/v01"
-}
+{"project":"comp.roto","format":"exr","output":"delivery/v01","source_rgba":true,"exr_float":true,"verify":true,"check_temporal":true}
 ```
 
 ```sh
-rotoisfun ocio inspect --source 'plates/comp.%04d.exr' --first 1001
-rotoisfun ocio prepare --source 'plates/comp.%04d.exr' --first 1001 --last 1080 \
-  --config 'ocio://cg-config-v4.0.0_aces-v2.0_ocio-v2.5' --input-space ACEScg \
-  --display 'sRGB - Display' --view 'ACES 2.0 - SDR 100 nits (Rec.709)' --output views/v01
-rotoisfun init comp.roto --source 'views/v01/plate.####.png' --first 1001 --last 1080 --fps 24
+rotoisfun render comp.roto --format exr --source-rgba --exr-float \
+  --output delivery/v01 --verify --check-temporal
 ```
 
-- Set `layer:"beauty"` for beauty.R/G/B/A or provide exact ordered `channels:["left.R","left.G","left.B","left.A"]`. Choose one part with zero-based `subimage`. A three-channel mapping reads RGB only.
-- `associated` unpremultiplies before the view when an associated alpha is present. Zero-coverage pixels become black. Use `straight` for already unassociated RGB or `ignore` to keep RGB independent of alpha. Neither option multiplies it. Original A stays in the source.
-- Exposure is in stops in the config's scene-linear role. Use one view across a continuous shot. For an alternate model encoding choose `target_space` instead of the display and view. Both outputs are bounded viewing proxies. Never use a proxy as an HDR master.
-- Inspect highlights, saturated spill, deep shadows, thin gaps and motion edges. Try a second fixed exposure in a new directory if the chosen view crushes detail. Compare `above_one` and `below_zero`, counts of RGB components outside the proxy range after processing. Do not apply a second sRGB transfer, a linear helper setting or a second display LUT to a display-ready proxy.
-- Supply the inclusive last frame for a sequence, even for one member. The tool checks all paths, accepts up to 100,000 frames per request and refuses missing frames, non-finite color samples, deep/volume data, unnormalized orientation and inconsistent geometry or selected channels. Flatten deep plates upstream. Moving data windows are allowed. The output covers the display window, with missing areas black and overscan outside the display omitted. Use a larger agreed display window upstream if the job needs overscan.
-- The manifest keeps frame mapping, source paths, SHA-256 of each proxy, the exact transform and cache IDs, window coordinates and sample ranges. Keep it private with the shot. Preserve the same directory structure when moving the working shot.
+This checks staged matte samples, verifies proxy digests and source file metadata when recorded, then reopens the original images or movie frames. Source geometry and overscan take precedence. Changes to the cache or missing originals stop publication. A metadata stamp cannot detect a file replacement with identical size and modification time. The final EXRs are read back before publication. Half float rounds samples. Use 32-bit float to preserve decoded float values. Movie decoding always includes unpacking and any YUV-to-RGB conversion.
 
-## Solve and deliver
+For matte-only `render`, leave `source_rgba` off. Use the returned `render` fields to carry the display origin and pixel aspect (`--exr-origin -20 7 --pixel-aspect 1.2`). For `grade_prep`, the default `mode:"source"` includes original RGBA. Use `mode:"masks"` for the masks-only Resolve brief. Use `mode:"convert"` for a deliberately transformed RGB master. None of these delivery choices changes model input.
 
-Use the returned `init` fields with a project path, the correct FPS and brief. Assess this plate again after any view change. The RGB16 PNGs retain the transformed image before the 8-bit preview, tracker and many model inputs. Prompts, shapes and anchor tests are relative to the **top left of the display window**. Keep stored-pixel coordinates on anamorphic plates. A pixel-aspect tag does not desqueeze the agent's preview.
-
-Pass the returned `render` fields to MCP `render` for EXR. For example, for an offset canvas and non-square pixels use
-
-```json
-{"project":"comp.roto","format":"exr","output":"matte/v01","exr_float":true,
- "exr_origin":[-20,7],"pixel_aspect":1.2,"verify":true,"check_temporal":true}
-```
-
-The CLI equivalents are `--exr-float --exr-origin -20 7 --pixel-aspect 1.2 --verify`. Defaults are half, origin zero and square pixels. Use the source display origin, not the changing crop. EXR writes one flat part with full-canvas data and display windows, premultiplied white RGBA and named `split.A` planes. A selected channel writes RGBA only. Matte values are linear coverage. No view is baked into them. `verify` decodes every file, comparing the windows, aspect, sampling, plane names, type and every sample after the chosen precision. Check the original plate and the master together in the host. A correct round trip alone says nothing about subject choice.
-
-See the [ACES encoding overview](https://docs.acescentral.com/encodings/overview), [ACEScg specification](https://docs.acescentral.com/specifications/acescg), [OCIO built-in configs](https://opencolorio.readthedocs.io/en/latest/configurations/aces_cg.html), [OpenEXR technical introduction](https://openexr.com/en/latest/TechnicalIntroduction.html) and [OpenImageIO image API](https://openimageio.readthedocs.io/en/stable/imageioapi.html).
+References include [ACES output transform selection](https://docs.acescentral.com/system-components/output-transforms/implementer-notes/), [ITU-R BT.2408 HDR production guidance](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-BT.2408-6-2023-PDF-E.pdf#page=8), [OpenEXR metadata consistency checks](https://openexr.com/en/latest/bin/exrinfo.html) and the [OCIO built-in configs](https://opencolorio.readthedocs.io/en/latest/configurations/aces_cg.html).

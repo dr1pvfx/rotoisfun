@@ -185,8 +185,8 @@ impl Run for Resolve {
 fn beauty() -> String {
     "beauty".into()
 }
-fn masks() -> String {
-    "masks".into()
+fn source_mode() -> String {
+    "source".into()
 }
 fn half() -> u8 {
     16
@@ -223,8 +223,8 @@ pub struct Grade {
     #[serde(default = "beauty")]
     preset: String,
     /// masks, source (unchanged decoded RGBA), or convert (OCIO RGB and unchanged A).
-    #[arg(long, default_value = "masks")]
-    #[serde(default = "masks")]
+    #[arg(long, default_value = "source")]
+    #[serde(default = "source_mode")]
     mode: String,
     /// 16 (half) or 32 (float) for all delivered planes.
     #[arg(long, default_value_t = 16)]
@@ -258,7 +258,7 @@ pub struct Grade {
     #[arg(long,default_value_t=config())]
     #[serde(default = "config")]
     config: String,
-    /// Actual camera/plate encoding, e.g. ARRI LogC4. Omit for display-ready input.
+    /// Camera or plate encoding. Auto reads trusted tags, use rec709 for finished SDR or an OCIO name for log.
     #[arg(long)]
     input_space: Option<String>,
     /// Required for conversion. Examples include ACEScg and ACES2065-1.
@@ -269,16 +269,18 @@ pub struct Grade {
     display: Option<String>,
     #[arg(long)]
     view: Option<String>,
-    /// For an untagged EXR that is already display ready for inference.
+    /// Confirm a display-ready Rec.709 input. Exclusive with input_space.
     #[arg(long)]
     #[serde(default)]
     display_ready: bool,
 }
 
-fn runtime(script_dir: &Path) -> Result<Command> {
-    let opts = options()?;
-    let mut cmd = Command::new(opts.grade_python.as_deref().unwrap_or(ocio::python()));
+pub(crate) fn bundle(script_dir: &Path) -> Result<()> {
     for (name, data) in [
+        (
+            "source_render.py",
+            include_str!("../helpers/source_render.py"),
+        ),
         ("grade_prep.py", include_str!("../helpers/grade_prep.py")),
         ("grade_exr.py", include_str!("../helpers/grade_exr.py")),
         (
@@ -286,9 +288,25 @@ fn runtime(script_dir: &Path) -> Result<Command> {
             include_str!("../helpers/grade_beauty.py"),
         ),
         ("ocio_plate.py", include_str!("../helpers/ocio_plate.py")),
+        ("model_color.py", include_str!("../helpers/model_color.py")),
+        (
+            "model_display.py",
+            include_str!("../helpers/model_display.py"),
+        ),
     ] {
         fs::write(script_dir.join(name), data)?;
     }
+    Ok(())
+}
+
+pub(crate) fn interpreter() -> Option<&'static Path> {
+    OPTIONS.get().and_then(|o| o.grade_python.as_deref())
+}
+
+fn runtime(script_dir: &Path) -> Result<Command> {
+    bundle(script_dir)?;
+    let opts = options()?;
+    let mut cmd = Command::new(opts.grade_python.as_deref().unwrap_or(ocio::python()));
     cmd.args(["-I", "-B"])
         .arg(script_dir.join("grade_prep.py"))
         .env_remove("ROTOISFUN_ROOT")

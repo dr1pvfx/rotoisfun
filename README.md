@@ -9,8 +9,9 @@ offline tools, a local model, my ComfyUI server, or a hosted matte API.
 For tracked selections offer SAM 2.1 or SAM 3. For fine edges, show me how
 to inspect a trimap and test native refinement, ViTMatte or MEMatte.
 For whole-person hair, offer SAM 2.1, ViTMatte and recurrent RVM together.
-For EXR or ACES, set up OpenImageIO and OpenColorIO, inspect the config
-and check a managed proxy against my show view. Keep alpha linear.
+Set up OpenImageIO and OpenColorIO for EXR, camera log and HDR. Check
+the input tags and use a fixed Rec.709 SDR model view per shot. Preserve
+original RGB and alpha for delivery. Only convert the master on request.
 For Resolve grade prep, read guide grading, set up my local models,
 test the offline EXR workflow, and configure local scripting if requested.
 I want to choose external matte layers myself. Leave grades untouched.
@@ -270,6 +271,25 @@ rotoisfun surface shot.roto --mesh head.json --reference 1035 \
 
 For the daylight example we ran Google's small GLR landmark model, PnP initialization and temporal fitting with 120 steps per stage. The median of frame-level landmark errors was **1.42 px**. The [surface guide](docs/surface.md) explains the camera estimate, channel conventions, UV cleanup and validation. The projection is relative to the head. It cannot recover an independent world camera track.
 
+## Rec.709 for the models, original pixels for the grade
+
+A log camera plate, a scene-linear EXR and a finished SDR video need different treatment. `init` and `grade_prep` share a [color policy](docs/color.md). They use a fixed Rec.709 SDR view for the model and keep original RGB, alpha and mask samples separate. The agent can inspect the selected transform, signal tags, range and assumptions before processing.
+
+| Input | Model sees | Picture master |
+| --- | --- | --- |
+| LogC4 or ACEScg | OCIO Rec.709 SDR view | Original log or linear RGB |
+| BT.2020 PQ / HLG | Fixed SDR highlight roll-off | Original HDR signal |
+| Finished Rec.709 | Existing SDR signal | Original SDR signal |
+
+```sh
+rotoisfun ocio inspect --source plates/hero.mov
+rotoisfun init hero.roto --source plates/hero.mov --input-space "ARRI LogC4"
+# After solving and reviewing the mattes
+rotoisfun render hero.roto --format exr --source-rgba --exr-float --output delivery/hero
+```
+
+Specify the actual camera space when container labels are incomplete or misleading. For a picture EXR, `--source-rgba` reopens the original plate. The combined matte goes to `alpha.A` alongside the individual masks. Keep the source and proxy manifest online. Use 32-bit float for matching decoded float samples.
+
 ## Resolve grading prep
 
 > $rotoisfun Grade prep the current Resolve cut. Masks only, 16-bit. Link each multichannel EXR back to its clip. I’ll choose the layers on the Color page. Keep my grades and nodes untouched.
@@ -283,14 +303,14 @@ The agent reads the active conform, prepares one raster sequence per cut, checks
 | Eyes and expression | `eyes`, `irises`, `eye_whites`, `brows`, `lips`, `mouth` |
 | Specific objects or individual actors | Add existing selections from EXR or grayscale sequences with your own names |
 
-The default **beauty** preset uses a local segmenter, facial landmarks and optional recurrent video matting. The layers can overlap and include multiple people. They store linear coverage, without Cryptomatte IDs. No splines are needed. For a picture master, pass decoded RGBA through with `--mode source` or convert RGB with `--mode convert --input-space "ARRI LogC4" --target-space ACEScg`. Choose half or float with `--bits 16` or `--bits 32`.
+The default **beauty** preset uses a local segmenter, facial landmarks and optional recurrent video matting. The layers can overlap and include multiple people. They store linear coverage, without Cryptomatte IDs. No splines are needed. Default `--mode source` passes decoded RGBA through. Use `--mode masks` for the masks-only brief above. Convert master RGB with `--mode convert --input-space "ARRI LogC4" --target-space ACEScg`. Choose half or float with `--bits 16` or `--bits 32`.
 
 After [local setup](docs/grade-beauty.md), set `ROTOISFUN_GRADE_PYTHON` and `ROTOISFUN_GRADE_MODELS` to the interpreter and model directory. Enable [local Resolve scripting](docs/resolve.md). Use a new directory for each version.
 
 ```sh
 rotoisfun resolve inventory --output edit-v1.json
-rotoisfun grade-prep --conform edit-v1.json --dry-run
-rotoisfun grade-prep --conform edit-v1.json --output grade-v1
+rotoisfun grade-prep --conform edit-v1.json --mode masks --dry-run
+rotoisfun grade-prep --conform edit-v1.json --mode masks --output grade-v1
 rotoisfun resolve link --delivery grade-v1/delivery.json
 ```
 
@@ -407,11 +427,11 @@ rotoisfun assess-page review-v1 --page 1
 rotoisfun preview shot.roto --view plate --frame 1001 --output start.png
 ```
 
-Movie frame zero maps to the project’s first frame. Native readers handle JPEG, PNG, TIFF, WebP, BMP and unmanaged RGB(A) EXR. For an already prepared sequence use `--source 'views/v01/plate.####.png' --first 1001 --last 1080 --fps 24`.
+Movie frame zero maps to the project’s first frame. Ordinary SDR inputs can run directly. Managed inputs use the local OCIO environment. For an already prepared sequence use `--source 'views/v01/plate.####.png' --first 1001 --last 1080 --fps 24`.
 
 ### EXR sequences and ACES
 
-For scene-linear or log image sequences, run MCP `ocio` with `action:"inspect"` **before init**. Confirm the show config, encoding, part, channels and viewing transform. Use `action:"prepare"` to process the complete numbered range through OpenImageIO and OpenColorIO. Reuse its `init` fields plus FPS to link the RGB16 proxy. Inspect clipping counts and preserve the original EXRs. Tracking and previews still consume RGB8.
+Inspect sources with MCP `ocio` using `action:"inspect"`. Check `model_view` and declare the encoding for camera log or ambiguous EXRs. `init` creates a managed RGB16 model proxy for tagged HDR and EXR sources. `ocio prepare` gives explicit control over movie trim, part and channels. Tracking and previews still consume RGB8.
 
 Pass the returned `render` fields into EXR delivery to preserve display origin and pixel aspect. The output has full-canvas linear coverage and named split planes. `--exr-float` selects 32-bit samples. `--verify` decodes every plane at the requested precision. The [color guide](docs/color.md) includes setup, CLI and MCP examples, associated alpha, moving data windows and the ACES 1.3, 2.0 and 2.1 smoke tests.
 

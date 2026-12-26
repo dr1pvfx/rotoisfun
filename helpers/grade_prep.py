@@ -23,6 +23,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 MOVIES = {
+    ".mts": "mpegts",
     ".mov": "mov",
     ".mp4": "mov",
     ".m4v": "mov",
@@ -94,6 +95,18 @@ def fingerprint(seq, first, last):
     return digest.hexdigest()
 
 
+# Non-constant-luminance Y'CbCr coefficients (Kr, Kb). Keep this conversion
+# distinct from transfer decoding, gamut transforms and the SDR viewing path.
+_YUV_COEFFICIENTS = {
+    "bt709": (0.2126, 0.0722),
+    "bt2020nc": (0.2627, 0.0593),
+    "smpte170m": (0.299, 0.114),
+    "bt470bg": (0.299, 0.114),
+    "fcc": (0.30, 0.11),
+    "smpte240m": (0.212, 0.087),
+}
+
+
 def probe_movie(path):
     cmd = [
         "ffprobe",
@@ -105,15 +118,58 @@ def probe_movie(path):
         MOVIES[path.suffix.lower()],
         "-select_streams",
         "v:0",
+        "-show_pixel_formats",
         "-show_entries",
-        "stream=width,height,avg_frame_rate,nb_frames,sample_aspect_ratio,color_space,color_transfer",
+        "stream=width,height,avg_frame_rate,nb_frames,sample_aspect_ratio,color_space,color_transfer,"
+        "color_primaries,color_range,pix_fmt,chroma_location,bits_per_raw_sample,codec_name:"
+        "pixel_format=name,nb_components:pixel_format_flags=alpha,rgb,palette:component=bit_depth",
         "-of",
-        "json",
+        "json=compact=1",
         "-i",
         str(path),
     ]
     result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
-    stream = json.loads(result.stdout)["streams"][0]
+    data = json.loads(result.stdout)
+    require(data.get("streams"), "No video stream")
+    stream = data["streams"][0]
+
+    def tag(key):
+        value = stream.get(key)
+        return None if value in ("unknown", "unspecified", "N/A") else value
+
+    # Codec precision and decoded pixel storage can differ. The latter is
+    # needed to normalize the actual raw samples FFmpeg sends to the worker.
+    pix_fmt = tag("pix_fmt")
+    fmt = next((f for f in data["pixel_formats"] if f.get("name") == pix_fmt and pix_fmt), None)
+    require(fmt, "FFmpeg could not determine the decoded movie pixel format")
+    flags = fmt["flags"]
+    is_rgb = bool(flags["rgb"] or flags["palette"])
+    gray = not is_rgb and fmt["nb_components"] <= 2
+    has_alpha = bool(flags["alpha"] or flags["palette"])
+    bits = max(c["bit_depth"] for c in fmt["components"])
+    matrix, transfer, primaries = tag("color_space"), tag("color_transfer"), tag("color_primaries")
+    assumptions = []
+    decode_matrix = "gbr" if is_rgb else "gray" if gray else matrix
+    if not decode_matrix:
+        if primaries == "bt2020" or transfer in ("smpte2084", "arib-std-b67", "bt2020-10", "bt2020-12"):
+            decode_matrix = "bt2020nc"
+        elif primaries in _YUV_COEFFICIENTS:
+            decode_matrix = primaries
+        elif transfer == "bt709" or stream["width"] > 1024 or stream["height"] > 576:
+            decode_matrix = "bt709"
+        else:
+            decode_matrix = "smpte170m"
+        assumptions.append(f"Untagged YUV matrix assumed {decode_matrix}")
+    if not is_rgb and not gray:
+        require(
+            decode_matrix in _YUV_COEFFICIENTS,
+            f"Unsupported YUV matrix {decode_matrix}. Render an RGB plate first",
+        )
+    decode_range = tag("color_range")
+    if not decode_range:
+        decode_range = "pc" if is_rgb or gray or pix_fmt.startswith("yuvj") else "tv"
+        assumptions.append(f"Untagged range assumed {decode_range}")
+    require(decode_range in ("pc", "tv"), "Unsupported source range")
     ratio = stream.get("sample_aspect_ratio", "1:1")
     a, b = (int(t) for t in (ratio if ":" in ratio else "1:1").split(":"))
     n, d = map(int, stream.get("avg_frame_rate", "0/0").split("/"))
@@ -124,8 +180,20 @@ def probe_movie(path):
         fps=n / d if n and d else None,
         pixel_aspect=a / b if a and b else 1.0,
         count=int(stream.get("nb_frames") or 0),
-        matrix=stream.get("color_space"),
-        transfer=stream.get("color_transfer"),
+        matrix=matrix,
+        transfer=transfer,
+        primaries=primaries,
+        range=tag("color_range"),
+        chroma_location=tag("chroma_location"),
+        bit_depth=bits,
+        bits_per_raw_sample=int(tag("bits_per_raw_sample") or 0) or None,
+        pix_fmt=pix_fmt,
+        codec_name=tag("codec_name"),
+        has_alpha=has_alpha,
+        unassociated=has_alpha and tag("codec_name") in ("png", "apng", "webp"),
+        decode_matrix=decode_matrix,
+        decode_range=decode_range,
+        decode_assumptions=assumptions,
     )
 
 
@@ -134,12 +202,66 @@ def movie_frames(path, meta, start, end):
     import numpy as np
 
     w, h = meta["width"], meta["height"]
-    matrix = meta.get("matrix")
-    scale = "scale=out_range=full"
-    matrices = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601", "bt2020nc": "bt2020"}
-    if matrix in matrices:
-        scale += ":in_color_matrix=" + matrices[matrix]
-    rawsize = w * h * 16
+    # Direct swscale-to-float may clip legal headroom, round full white
+    # down and shift the alpha scale. Keep full-size planes at source
+    # precision, using FFmpeg only for unpacking and chroma interpolation.
+    matrix, levels = meta["decode_matrix"], meta["decode_range"]
+    alpha = meta["has_alpha"]
+    bits = max(8, meta["bit_depth"])
+    floating = bool(re.search(r"f(16|32)(le|be)$", meta["pix_fmt"]))
+    require(bits in ((16, 32) if floating else (8, 9, 10, 12, 14, 16)), "Unsupported sample depth")
+    require(not floating or levels == "pc", "Specify full-range RGB for float movies")
+    dtype = np.dtype(f"<{'f' if floating else 'u'}{(bits + 7) // 8}")
+    suffix = "" if bits == 8 else ("f" if floating else "") + str(bits) + "le"
+    if matrix == "gray":
+        raw_format = ("ya" + (suffix or "8")) if alpha else ("gray" + suffix)
+    else:
+        family = "gbr" if matrix == "gbr" else ("yuva444" if alpha else "yuv444")
+        raw_format = family + ("ap" if matrix == "gbr" and alpha else "p") + suffix
+    planes = (1 if matrix == "gray" else 3) + int(alpha)
+    rawsize = w * h * planes * dtype.itemsize
+    filters = f"trim=start_frame={start}:end_frame={end+1}"
+    if raw_format != meta["pix_fmt"]:
+        filters += f",scale=in_range={levels}:out_range={levels},format=pix_fmts={raw_format}"
+
+    def unpack(buffer):
+        raw = np.frombuffer(buffer, dtype=dtype)
+        samples = (
+            raw.reshape(h, w, planes).transpose(2, 0, 1)
+            if matrix == "gray"
+            else raw.reshape(planes, h, w)
+        )
+        rgba = np.empty((h, w, 4), dtype=np.float32)
+        unit = 1 << (bits - 8)
+        maximum = 1 if floating else (1 << bits) - 1
+        offset, span = (16 * unit, 219 * unit) if levels == "tv" else (0, maximum)
+        if matrix in ("gbr", "gray"):
+            for c, src in enumerate((2, 0, 1) if matrix == "gbr" else (0, 0, 0)):
+                rgba[:, :, c] = samples[src]
+            if not floating:
+                rgba[:, :, :3] -= offset
+                rgba[:, :, :3] /= span
+        else:
+            kr, kb = _YUV_COEFFICIENTS[matrix]
+            kg = 1.0 - kr - kb
+            yuv = samples[:3].astype(np.float32)
+            y, cb, cr = yuv
+            y -= offset
+            y /= span
+            yuv[1:] -= 128 * unit
+            yuv[1:] /= 224 * unit if levels == "tv" else maximum
+            cr *= 2 * (1 - kr)
+            cb *= 2 * (1 - kb)
+            rgba[:, :, 0] = y + cr
+            rgba[:, :, 1] = y - (kr / kg) * cr - (kb / kg) * cb
+            rgba[:, :, 2] = y + cb
+        if alpha:
+            rgba[:, :, 3] = samples[-1]
+            rgba[:, :, 3] /= maximum
+        else:
+            rgba[:, :, 3] = 1.0
+        return rgba
+
     cmd = [
         "ffmpeg",
         "-v",
@@ -162,13 +284,13 @@ def movie_frames(path, meta, start, end):
         "-filter_threads",
         "2",
         "-vf",
-        f"trim=start_frame={start}:end_frame={end+1},{scale}",
+        filters,
         "-fps_mode",
         "passthrough",
         "-frames:v",
         str(end - start + 1),
         "-pix_fmt",
-        "gbrapf32le",
+        raw_format,
         "-f",
         "rawvideo",
         "pipe:1",
@@ -178,8 +300,7 @@ def movie_frames(path, meta, start, end):
             for n in range(start, end + 1):
                 buf = p.stdout.read(rawsize)
                 require(len(buf) == rawsize, f"Truncated movie at decode index {n}")
-                gb = np.frombuffer(buf, dtype="<f4").reshape((4, h, w))
-                yield np.stack((gb[2], gb[0], gb[1], gb[3]), axis=2)
+                yield unpack(buf)
             require(not p.stdout.read(1) and not p.wait(), "Movie decoder failed")
         finally:
             if p.poll() is None:
@@ -193,6 +314,7 @@ def check_window(window):
 
 def inspect_image(path, part):
     import ocio_plate
+    import model_color
 
     with ocio_plate.open_image(path) as inp:
         require(
@@ -205,6 +327,7 @@ def inspect_image(path, part):
             "Flatten and orient source media before grading prep",
         )
         meta = ocio_plate.windows(spec)
+        meta["color_tags"] = model_color.image_tags(spec, path)
         check_window(meta["display_window"])
         check_window(meta["data_window"])
         meta.update(width=spec.full_width, height=spec.full_height, names=list(spec.channelnames))
@@ -290,6 +413,7 @@ class Shot:
     def __init__(self, base, shot, fps, req, cfg, index, available):
         import grade_exr
         import ocio_plate
+        import model_color
         from grade_beauty import Beauty
 
         self.row = shot.copy()
@@ -306,9 +430,20 @@ class Shot:
         self.alpha = shot.get("alpha", "associated")
         require(self.alpha in ("associated", "straight", "ignore"), "Invalid source alpha mode")
         path = file_at(self.seq, first)
+        if (path.parent / ".rotoisfun-proxy").exists():
+            require(
+                req["mode"] == "masks", "A model proxy cannot supply master RGB. Use the original plate"
+            )
+            require(
+                not (shot.get("input_space") or req.get("input_space")),
+                "Do not apply a second transform to a model proxy",
+            )
         if self.movie:
             require(not self.part and not self.layer and not self.rgb, "Use RGB movie frames")
             self.meta = probe_movie(path)
+            self.meta["color_tags"] = model_color.movie_tags(self.meta)
+            if self.meta["unassociated"] and "alpha" not in shot:
+                self.alpha = "straight"
             check_window(self.meta["display_window"])
         else:
             self.meta = inspect_image(path, self.part)
@@ -426,39 +561,48 @@ class Shot:
             and all(type(n) is int and self.lo < n <= self.hi for n in self.cuts),
             "Cuts are the first frame of new shots in range",
         )
-        self.space = shot.get("input_space", req.get("input_space"))
+        # Model display and master encoding have independent processors.
+        # A delivery conversion always reads the original decoded float buffer.
+        options = {
+            k: shot.get(k, req.get(k)) for k in ("input_space", "display_ready", "display", "view")
+        }
+        options["exposure"] = shot.get("exposure", 0)
+        if "input_space" in shot and "display_ready" not in shot:
+            options["display_ready"] = False
+        if shot.get("display_ready") and "input_space" not in shot:
+            options["input_space"] = None
+        self.space = None
         self.target = req.get("target_space")
-        self.transform = None
-        self.processor = None
-        self.view_info = None
+        self.transform = self.processor = self.view_info = None
+        self.tag_space = None
+        self.model_stats = None
+        tags = meta["color_tags"]
+        if self.auto:
+            self.processor, self.view_info = model_color.plan(
+                cfg, options, tags, ocio_plate.processor_for
+            )
+            decision = self.view_info
+        elif req["mode"] == "convert" or options.get("input_space") or options.get("display_ready"):
+            decision = model_color.decide(cfg, options, tags)
+        elif req["mode"] == "source":
+            try:
+                decision = model_color.decide(cfg, options, tags)
+            except ValueError:
+                # Artist-supplied masks and source passthrough need no color
+                # conversion. Leave unresolved media unlabelled.
+                decision = None
+        else:
+            decision = None
+        if decision:
+            self.space = decision["input_space"]
+            self.tag_space = model_color.master_tag(decision)
         if req["mode"] == "convert":
             require(self.space and self.target, "Convert needs input_space and target_space")
+            require(
+                not decision["resolved_by"].startswith("assumed"),
+                "Set input_space explicitly before converting an inferred source",
+            )
             _, self.transform = grade_exr._processor(req["config"], self.space, self.target)
-        if self.auto:
-            if self.meta.get("transfer") in ("smpte2084", "arib-std-b67") and not self.space:
-                raise ValueError("PQ or HLG inference needs an input_space and viewing transform")
-            display = shot.get("display", req.get("display"))
-            view = shot.get("view", req.get("view"))
-            require(bool(display) == bool(view), "Choose both display and view")
-            if self.space:
-                display = display or cfg.getDefaultDisplay()
-                view = view or cfg.getDefaultView(display)
-                self.processor, self.view_info = ocio_plate.processor_for(
-                    cfg,
-                    dict(
-                        input_space=self.space,
-                        display=display,
-                        view=view,
-                        exposure=shot.get("exposure", 0),
-                    ),
-                )
-            else:
-                require(not display and not shot.get("exposure"), "Viewing transforms need input_space")
-                require(
-                    path.suffix.lower() not in (".exr", ".dpx")
-                    or shot.get("display_ready", req["display_ready"]),
-                    "Specify input_space for EXR or DPX inference, or confirm display_ready",
-                )
         if not self.movie and (self.auto or req["mode"] != "masks"):
             require(self.rgb is None or isinstance(self.rgb, list), "rgb_channels must be an array")
             with ocio_plate.open_image(path) as f:
@@ -489,6 +633,7 @@ class Shot:
 
     def decode(self):
         import grade_exr
+        import model_color
 
         # A supplied mask sequence already has coverage. Validate the source
         # geometry without decoding every RGB plane when nothing consumes it.
@@ -512,9 +657,17 @@ class Shot:
         prev = None
         for n in range(self.lo, self.hi + 1):
             decoded = grade_exr.read_source(
-                file_at(self.seq, n), subimage=self.part, layer=self.layer, channels=self.rgb
+                file_at(self.seq, n),
+                subimage=self.part,
+                layer=self.layer,
+                channels=self.rgb,
+                color_reader=model_color.image_tags,
             )
             _, info, _ = decoded
+            require(
+                info["color_tags"] == self.meta["color_tags"],
+                f"Source color metadata or precision changed at frame {n}. Split the shot",
+            )
             key = [
                 info[s] for s in ("display_window", "pixel_aspect", "part", "channels", "unassociated")
             ]
@@ -529,20 +682,13 @@ class Shot:
     def preview(self, decoded):
         import numpy as np
 
-        pixels, info = (decoded, {"unassociated": False}) if self.movie else decoded[:2]
-        rgb = np.array(pixels[:, :, :3], dtype=np.float32, order="C", copy=True)
-        a = None
-        if pixels.shape[2] == 4 and self.alpha == "associated" and not info["unassociated"]:
-            a = pixels[:, :, 3]
-            np.divide(rgb, a[:, :, None], out=rgb, where=a[:, :, None] > 0)
-            rgb[a <= 0] = 0
-        require(np.isfinite(pixels).all() and np.isfinite(rgb).all(), "Invalid source samples")
-        if self.processor is not None:
-            self.processor.applyRGB(rgb)
-        require(np.isfinite(rgb).all(), "Invalid viewing transform")
-        if a is not None:
-            rgb[a <= 0] = 0
-        rgb = np.rint(np.clip(rgb, 0, 1) * 255).astype(np.uint8)
+        import model_color
+
+        pixels, info = (decoded, self.meta) if self.movie else decoded[:2]
+        rgb, self.model_stats = model_color.view_rgb(
+            pixels, self.processor, self.alpha == "associated" and not info["unassociated"]
+        )
+        rgb = np.rint(rgb * 255).astype(np.uint8)
         return rgb if self.movie else canvas(rgb, info)
 
     def process(self, engine, frame, raw):
@@ -557,7 +703,7 @@ class Shot:
                 engine.reset()
             rgb = np.ascontiguousarray(self.preview(raw)[active])
             masks = engine.process(rgb, frame)
-            qc = dict(engine.qc)
+            qc = dict(engine.qc, model_rgb=self.model_stats)
         for key, (seq, options, start) in self.masks.items():
             if key in self.names:
                 masks[key] = mask_plane(seq, start + frame - self.lo, options, self.meta)[active]
@@ -586,6 +732,7 @@ class Shot:
             planes,
             packs=packs,
             source=raw if req["mode"] != "masks" else None,
+            source_space=self.tag_space if req["mode"] == "source" else None,
             precision="half" if req["bits"] == 16 else "float",
             origin=self.meta["display_window"][:2],
             pixel_aspect=self.meta["pixel_aspect"],
@@ -656,6 +803,13 @@ class Shot:
             preset=self.preset,
             mode=self.req["mode"],
             view=self.view_info,
+            output_space=(
+                self.target
+                if self.req["mode"] == "convert"
+                else "Raw" if self.req["mode"] == "masks" else self.space
+            ),
+            alpha=self.alpha,
+            source_tags=self.meta["color_tags"],
             aperture=self.aperture,
             qc_file=str(qc_path.relative_to(root)),
             qc_flags=dict(flags),
@@ -763,6 +917,12 @@ def run(req, emit):
                 masks=s.names,
                 display_window=s.meta["display_window"],
                 view=s.view_info,
+                output_space=(
+                    s.target
+                    if req["mode"] == "convert"
+                    else "Raw" if req["mode"] == "masks" else s.space
+                ),
+                source_tags=s.meta["color_tags"],
                 transform=s.transform,
                 ready=s.ready,
             )

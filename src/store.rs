@@ -34,7 +34,7 @@ pub fn resolve(path: &Path) -> Result<PathBuf> {
     );
     Ok(p)
 }
-fn project_path(path: &Path) -> Result<PathBuf> {
+pub(crate) fn project_path(path: &Path) -> Result<PathBuf> {
     ensure!(
         path.extension().is_some_and(|s| s == "roto"),
         "expected a .roto file"
@@ -118,10 +118,47 @@ pub fn save(path: &Path, p: &mut Project, create: bool) -> Result<()> {
     }
     Ok(())
 }
+/// Keep color provenance beside the proxy. The in-memory Project is shared
+/// with registered helpers and must contain only the working media paths.
+pub(crate) fn plate_manifest(source: Option<&str>) -> Option<PathBuf> {
+    let path = Path::new(source?);
+    if !matches!(
+        path.file_name()?.to_str()?,
+        "plate.####.png" | "plate.%04d.png"
+    ) {
+        return None;
+    }
+    let manifest = resolve(&path.with_file_name("manifest.json")).ok()?;
+    (manifest.is_file() && !manifest.is_symlink()).then_some(manifest)
+}
+
+pub(crate) fn add_proxy_info(info: &mut Value, view: &Value) {
+    if !view["model_view"].is_null() {
+        info["model_view"] = view["model_view"].clone();
+    }
+    if let Some(window) = view["display_window"].as_array().filter(|w| w.len() == 4) {
+        info["render"] =
+            json!({"exr_origin":[window[0], window[1]],"pixel_aspect":view["pixel_aspect"]});
+    }
+}
+
 pub fn summary(p: &Project) -> Value {
     let shapes:Vec<_>=p.shapes.iter().map(|s|json!({"id":s.id,"channel":s.channel,"mode":s.mode,"enabled":s.enabled,"points":s.keys.first_key_value().unwrap().1.points.len(),"keys":s.keys.len(),"start":s.start,"end":s.end})).collect();
     let mut info = json!({"revision":p.revision,"width":p.width,"height":p.height,"first":p.first,"last":p.last,"fps":p.fps,"source":p.source,"brief":p.brief,"channels":p.channels(),"rasters":p.rasters,"shapes":shapes});
-    if p.source
+    if let Some(manifest) = plate_manifest(p.source.as_deref()) {
+        info["manifest"] = json!(manifest);
+        // Avoid pulling a long sequence's full per-frame table into each
+        // inspect or edit reply. The manifest itself remains authoritative.
+        if manifest
+            .metadata()
+            .is_ok_and(|m| m.len() <= 2 * 1024 * 1024)
+            && let Ok(data) = fs::read(&manifest)
+            && let Ok(view) = serde_json::from_slice::<Value>(&data)
+        {
+            add_proxy_info(&mut info, &view);
+        }
+    } else if p
+        .source
         .as_deref()
         .is_some_and(|s| s.to_ascii_lowercase().ends_with(".exr"))
     {

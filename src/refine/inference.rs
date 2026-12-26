@@ -36,6 +36,17 @@ impl Helper {
     }
 
     pub(super) fn validate(&self, job: &Job, catalog: &Value, model: bool) -> Result<()> {
+        if store::plate_manifest(job.p.source.as_deref()).is_some() {
+            ensure!(
+                !self.srgb,
+                "managed model plate already has a viewing transform. Remove srgb"
+            );
+            ensure!(
+                self.helper != "corridorkey2"
+                    || self.options.get("linear") != Some(&Value::Bool(true)),
+                "managed model plate is display-ready. Remove CorridorKey linear"
+            );
+        }
         ensure!(
             catalog["available"]
                 .as_array()

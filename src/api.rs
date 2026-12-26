@@ -53,14 +53,20 @@ pub struct Init {
     /// Local movie, still, or sequence pattern (#### or %04d).
     #[arg(long)]
     pub source: Option<String>,
+    /// Fresh RGB16 model proxy directory. Defaults to PROJECT.model for managed inputs.
+    #[arg(long)]
+    model_proxy: Option<PathBuf>,
+    #[command(flatten)]
+    #[serde(flatten)]
+    color: crate::ocio::ModelOptions,
     #[arg(long)]
     width: Option<u32>,
     #[arg(long)]
     height: Option<u32>,
-    #[arg(long, default_value_t = 1)]
+    #[arg(long, default_value_t = 1, allow_negative_numbers = true)]
     #[serde(default = "first_frame")]
     first: i32,
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     last: Option<i32>,
     #[arg(long)]
     fps: Option<f64>,
@@ -69,7 +75,62 @@ pub struct Init {
     brief: String,
 }
 impl Run for Init {
-    fn run(self) -> Result<Value> {
+    fn run(mut self) -> Result<Value> {
+        let project = store::project_path(&self.project)?;
+        ensure!(!project.try_exists()?, "project already exists");
+        let explicit = self.model_proxy.is_some()
+            || self.color.input_space.is_some()
+            || self.color.config.is_some()
+            || self.color.layer.is_some()
+            || self.color.subimage.is_some()
+            || self.color.alpha.is_some();
+        ensure!(
+            !explicit || self.source.is_some(),
+            "model color options require a source"
+        );
+        ensure!(
+            (-10_000_000..=10_000_000).contains(&self.first)
+                && self.last.is_none_or(
+                    |n| (self.first..=10_000_000).contains(&n) && n - self.first <= 1_000_000
+                ),
+            "invalid frame range"
+        );
+        let mut prepared = None;
+        if let Some(source) = self.source.as_deref() {
+            let path = media::pattern(source, self.first)?;
+            let existing = store::plate_manifest(Some(source)).is_some();
+            if explicit || (!existing && media::needs_proxy(&path)?) {
+                let output = resolve(
+                    &self
+                        .model_proxy
+                        .unwrap_or_else(|| project.with_extension("model")),
+                )?;
+                ensure!(
+                    !project.starts_with(&output),
+                    "keep the project outside its proxy directory"
+                );
+                ensure!(
+                    !output.try_exists()? && !output.is_symlink(),
+                    "choose a new model proxy directory"
+                );
+                let last = if self.last.is_none() && !media::movie(&path) {
+                    Some(media::sequence_last(source, self.first)?)
+                } else {
+                    self.last
+                };
+                let view =
+                    crate::ocio::prepare_model(source, self.first, last, &output, self.color)?;
+                self.source = Some(
+                    view["source"]
+                        .as_str()
+                        .context("missing model plate")?
+                        .to_owned(),
+                );
+                self.last = Some(serde_json::from_value(view["last"].clone())?);
+                self.fps = self.fps.or_else(|| view["fps"].as_f64());
+                prepared = Some(view);
+            }
+        }
         let mut p = media::create(
             self.source,
             (self.width, self.height),
@@ -78,8 +139,12 @@ impl Run for Init {
             self.fps,
             self.brief,
         )?;
-        save(&self.project, &mut p, true)?;
-        Ok(summary(&p))
+        save(&project, &mut p, true)?;
+        let mut info = summary(&p);
+        if let Some(view) = prepared {
+            store::add_proxy_info(&mut info, &view);
+        }
+        Ok(info)
     }
 }
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -265,6 +330,11 @@ pub struct Render {
     #[arg(long)]
     #[serde(default)]
     exr_float: bool,
+    /// EXR only. Pass through original decoded RGBA and write linear masks as named planes.
+    /// Uses the managed plate manifest when present. Verifies all files before publication.
+    #[arg(long)]
+    #[serde(default)]
+    source_rgba: bool,
     /// Full-canvas EXR display and data origin [x,y] from ocio prepare.
     #[arg(long, num_args = 2, allow_negative_numbers = true)]
     #[serde(default)]
@@ -314,6 +384,20 @@ impl Run for Render {
             !self.exr_float || self.format == "exr",
             "exr_float requires exr format"
         );
+        ensure!(
+            !self.source_rgba || self.format == "exr",
+            "source_rgba requires exr format"
+        );
+        let source = if self.source_rgba {
+            Some(
+                p.source
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .context("source_rgba requires a linked source")?,
+            )
+        } else {
+            None
+        };
         ensure!(
             self.format == "exr" || (self.exr_origin.is_empty() && self.pixel_aspect.is_none()),
             "exr_origin and pixel_aspect require exr format"
@@ -396,9 +480,13 @@ impl Run for Render {
             }
             let dest = temp.path().join(format!("matte.{f:04}.{}", self.format));
             match (self.format.as_str(), &self.channel) {
-                ("exr", c) => {
-                    frame.export_exr(&dest, c.as_deref(), self.exr_float, self.verify, layout)
-                }
+                ("exr", c) => frame.export_exr(
+                    &dest,
+                    c.as_deref(),
+                    self.exr_float,
+                    self.verify || self.source_rgba,
+                    layout,
+                ),
                 _ => {
                     let c = self.channel.as_deref().unwrap_or("alpha");
                     frame.png(&dest, c)?;
@@ -445,10 +533,35 @@ impl Run for Render {
                     })?
             }
         }
-        let verified_files = if self.verify {
+        let mut verified_files = if self.verify {
             (last - first + 1) as usize * folders.len().max(1)
         } else {
             0
+        };
+        let exr = if let Some(source) = source {
+            let report = crate::source_render::Request {
+                source,
+                manifest: store::plate_manifest(Some(source)),
+                project_first: p.first,
+                first,
+                last,
+                width: p.width,
+                height: p.height,
+                channel: self.channel.as_deref(),
+                stage: temp.path(),
+                float: self.exr_float,
+                fps: p.fps,
+                origin: (!self.exr_origin.is_empty()).then_some(layout.origin),
+                pixel_aspect: self.pixel_aspect,
+            }
+            .run()?;
+            verified_files = report.verified_files;
+            Some(json!(report))
+        } else {
+            (self.format == "exr").then(|| {
+                json!({"origin":layout.origin,
+                "pixel_aspect":layout.pixel_aspect, "float":self.exr_float})
+            })
         };
         if let Some(reason) = self.review_reason {
             fs::write(
@@ -464,7 +577,7 @@ impl Run for Render {
         fs::rename(temp.path(), &out)?;
         let elapsed = start.elapsed().as_secs_f64();
         Ok(
-            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"verified_files":verified_files,"format":self.format,"exr":(self.format=="exr").then(||json!({"origin":layout.origin,"pixel_aspect":layout.pixel_aspect,"float":self.exr_float})),"seconds":elapsed,"temporally_checked":checked,"split_folders":folders,"frames_per_second":(last-first+1) as f64/elapsed}),
+            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"verified_files":verified_files,"format":self.format,"exr":exr,"seconds":elapsed,"temporally_checked":checked,"split_folders":folders,"frames_per_second":(last-first+1) as f64/elapsed}),
         )
     }
 }
@@ -671,5 +784,91 @@ impl Run for Guide {
             ),
         };
         Ok(json!({"section":section,"markdown":text}))
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+
+    #[test]
+    fn source_rgba_is_opt_in_for_linked_exr_renders() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let project = dir.path().join("blank.roto");
+        let output = dir.path().join("out");
+        let init: Init = serde_json::from_value(json!({"project":project,"width":8,"height":4}))?;
+        init.run()?;
+        for (format, expected) in [("png", "exr format"), ("exr", "linked source")] {
+            let render: Render = serde_json::from_value(json!({
+                "project":project, "output":output,"format":format,"source_rgba":true
+            }))?;
+            assert!(render.run().unwrap_err().to_string().contains(expected));
+            assert!(!output.exists());
+        }
+        let plain: Render = serde_json::from_value(json!({
+            "project":project,"output":output,"format":"exr"
+        }))?;
+        assert!(!plain.source_rgba);
+        Ok(())
+    }
+
+    #[test]
+    fn init_model_options_are_top_level_and_strict() -> Result<()> {
+        let init: Init = serde_json::from_value(json!({
+            "project":"a.roto", "source":"a.exr", "input_space":"ACEScg",
+            "model_proxy":"prepared", "subimage":2, "layer":"beauty"
+        }))?;
+        assert_eq!(init.color.input_space.as_deref(), Some("ACEScg"));
+        assert_eq!(init.color.subimage, Some(2));
+        assert!(
+            serde_json::from_value::<Init>(json!({"project":"a.roto","input_spce":"ACEScg"}))
+                .is_err()
+        );
+        let schema = serde_json::to_value(schemars::schema_for!(Init))?;
+        for field in [
+            "input_space",
+            "config",
+            "layer",
+            "alpha",
+            "subimage",
+            "model_proxy",
+        ] {
+            assert!(schema["properties"][field].is_object(), "{field}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_manifest_stays_out_of_helper_project() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let cache = root.join("shot.model");
+        fs::create_dir(&cache)?;
+        image::ImageBuffer::from_pixel(5, 6, image::Rgb([7u16, 8, 9]))
+            .save(cache.join("plate.0001.png"))?;
+        let model_view = json!({"display":"Rec.709","view":"SDR"});
+        fs::write(
+            cache.join("manifest.json"),
+            serde_json::to_vec(&json!({
+                "model_view": model_view, "display_window":[-3,5,5,6],"pixel_aspect":1.1,
+                "mapping":[{"input":"original.exr"}]
+            }))?,
+        )?;
+        let project = root.join("shot.roto");
+        let init: Init = serde_json::from_value(json!({
+            "project":project,"source":cache.join("plate.####.png")
+        }))?;
+        init.run()?;
+        let saved = store::load(&project)?;
+        let info = summary(&saved);
+        assert_eq!(info["model_view"], model_view);
+        assert_eq!(info["render"]["exr_origin"], json!([-3, 5]));
+        assert!(!serde_json::to_string(&saved)?.contains("original.exr"));
+        let assist: Assist = serde_json::from_value(json!({
+            "project":project,"revision":0,"id":"key","helper":"corridorkey2",
+            "options":{"linear":true}
+        }))?;
+        assert!(assist.run().unwrap_err().to_string().contains("linear"));
+        Ok(())
     }
 }

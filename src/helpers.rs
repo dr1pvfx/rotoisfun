@@ -83,6 +83,12 @@ struct Output {
 pub fn assist(p: &mut Project, a: &Assist) -> Result<tempfile::TempDir> {
     ensure!(p.source.is_some(), "helper needs a plate");
     ensure!(
+        a.helper != "corridorkey2"
+            || a.options["linear"] != true
+            || store::plate_manifest(p.source.as_deref()).is_none(),
+        "managed model plate is display-ready. Remove CorridorKey linear"
+    );
+    ensure!(
         a.options.is_object() || a.options.is_null(),
         "expected JSON object options"
     );

@@ -1,6 +1,6 @@
 use crate::{model::*, store::resolve};
 use anyhow::{Context, Result, bail, ensure};
-use image::{ImageEncoder, RgbImage};
+use image::{ImageDecoder, ImageEncoder, RgbImage};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -31,7 +31,7 @@ pub fn pattern(source: &str, frame: i32) -> Result<PathBuf> {
     }
     resolve(&p.with_file_name(s))
 }
-fn movie(p: &Path) -> bool {
+pub(crate) fn movie(p: &Path) -> bool {
     matches!(
         p.extension()
             .and_then(|s| s.to_str())
@@ -68,19 +68,13 @@ fn ffmpeg(tool: &str, p: &Path) -> Command {
     }
     cmd
 }
-fn probe_file(p: &Path) -> Result<(u32, u32, Option<i32>, Option<f64>)> {
-    ensure!(p.is_file(), "missing plate {}", p.display());
-    if !movie(p)
-        && let Ok((w, h)) = image::image_dimensions(p)
-    {
-        return Ok((w, h, None, None));
-    }
+fn probe_stream(p: &Path) -> Result<Value> {
     let out = ffmpeg("ffprobe", p)
         .args([
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,nb_frames,avg_frame_rate,duration:format=duration",
+            "stream=width,height,nb_frames,avg_frame_rate,duration,color_space,color_transfer,color_primaries:format=duration",
             "-of",
             "json",
             "-i",
@@ -93,7 +87,89 @@ fn probe_file(p: &Path) -> Result<(u32, u32, Option<i32>, Option<f64>)> {
         "ffprobe: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let v: Value = serde_json::from_slice(&out.stdout)?;
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+fn managed_stream(stream: &Value) -> bool {
+    let tag = |key: &str| stream[key].as_str().unwrap_or("unknown");
+    !matches!(tag("color_transfer"), "bt709" | "unknown" | "unspecified")
+        || !matches!(tag("color_primaries"), "bt709" | "unknown" | "unspecified")
+        || !matches!(
+            tag("color_space"),
+            "bt709" | "gbr" | "rgb" | "unknown" | "unspecified"
+        )
+}
+
+// Inspect only the bounded PNG header. The model worker interprets the tags.
+// PNG's sRGB, cICP and cHRM chunks need not be accompanied by ICC data.
+fn tagged_png(path: &Path) -> Result<bool> {
+    use std::io::{BufReader, Read, Seek, SeekFrom};
+    let mut reader = BufReader::new(std::fs::File::open(path)?);
+    let mut buf = [0; 8];
+    reader.read_exact(&mut buf)?;
+    ensure!(buf == *b"\x89PNG\r\n\x1a\n", "invalid PNG signature");
+    for _ in 0..1024 {
+        reader.read_exact(&mut buf)?;
+        match &buf[4..] {
+            b"IDAT" | b"IEND" => return Ok(false),
+            b"sRGB" | b"cICP" | b"cHRM" | b"gAMA" | b"iCCP" | b"eXIf" => return Ok(true),
+            _ => {
+                let len = u32::from_be_bytes(buf[..4].try_into().unwrap());
+                reader.seek(SeekFrom::Current(i64::from(len) + 4))?;
+            }
+        }
+    }
+    // Let the managed reader decide on an unusually long header.
+    Ok(true)
+}
+
+/// Keep ordinary untagged display media usable without an OCIO installation.
+/// A managed source must reach the worker before any RGB8 decoding.
+pub(crate) fn needs_proxy(path: &Path) -> Result<bool> {
+    ensure!(path.is_file(), "missing plate {}", path.display());
+    if movie(path) {
+        return Ok(managed_stream(&probe_stream(path)?["streams"][0]));
+    }
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "exr" | "dpx" => Ok(true),
+        "png" => tagged_png(path),
+        "jpg" | "jpeg" | "tif" | "tiff" | "webp" => {
+            let Ok(mut decoder) = image::ImageReader::open(path)?.into_decoder() else {
+                return Ok(true);
+            };
+            Ok(matches!(
+                decoder.color_type(),
+                image::ColorType::Rgb32F | image::ColorType::Rgba32F
+            ) || decoder.icc_profile()?.is_some()
+                || decoder.exif_metadata()?.is_some())
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(crate) fn sequence_last(source: &str, first: i32) -> Result<i32> {
+    let mut last = first;
+    if pattern(source, first + 1)? != pattern(source, first)? {
+        while last - first < 1_000_000 && pattern(source, last + 1)?.is_file() {
+            last += 1;
+        }
+    }
+    Ok(last)
+}
+
+fn probe_file(p: &Path) -> Result<(u32, u32, Option<i32>, Option<f64>)> {
+    ensure!(p.is_file(), "missing plate {}", p.display());
+    if !movie(p)
+        && let Ok((w, h)) = image::image_dimensions(p)
+    {
+        return Ok((w, h, None, None));
+    }
+    let v = probe_stream(p)?;
     let s = &v["streams"][0];
     let fps = s["avg_frame_rate"]
         .as_str()
@@ -160,10 +236,8 @@ pub fn create(
             } else {
                 ensure!(last.is_some(), "unknown movie length, specify last");
             }
-        } else if last.is_none() && pattern(&src, first + 1)? != path {
-            while p.last - first < 1_000_000 && pattern(&src, p.last + 1)?.is_file() {
-                p.last += 1
-            }
+        } else if last.is_none() {
+            p.last = sequence_last(&src, first)?;
         }
         p.source = Some(
             resolve(Path::new(&src))?
@@ -514,5 +588,42 @@ impl Review<'_> {
             json!({"revision":p.revision,"frame":frame,"view":view,"size":[w,h],"plate_size":[p.width,p.height],"to_plate_origin":[x,y],"to_plate_scale":[cw as f64/w as f64,ch as f64/h as f64],"channel":channel,"compare":compare,"reference_revision":reference.map(|q|q.revision)}),
             png(&rgb, w, h, image::ExtendedColorType::Rgb8)?,
         ))
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+
+    #[test]
+    fn keep_unknown_and_bt709_movies_direct() {
+        assert!(!managed_stream(&json!({})));
+        assert!(!managed_stream(
+            &json!({"color_primaries":"bt709","color_transfer":"bt709","color_space":"bt709"})
+        ));
+        for tags in [
+            json!({"color_transfer":"smpte2084"}),
+            json!({"color_transfer":"arib-std-b67"}),
+            json!({"color_transfer":"iec61966-2-1"}),
+            json!({"color_primaries":"smpte432"}),
+            json!({"color_space":"bt2020nc"}),
+        ] {
+            assert!(managed_stream(&tags), "{tags}");
+        }
+    }
+
+    #[test]
+    fn explicit_png_tag_routes_to_the_model_worker() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plate.png");
+        RgbImage::new(4, 4).save(&path)?;
+        assert!(!needs_proxy(&path)?);
+        // A valid sRGB chunk (perceptual intent) immediately after IHDR.
+        let mut bytes = std::fs::read(&path)?;
+        bytes.splice(33..33, *b"\x00\x00\x00\x01sRGB\x00\xae\xce\x1c\xe9");
+        std::fs::write(&path, bytes)?;
+        assert!(needs_proxy(&path)?);
+        assert_eq!(image::image_dimensions(&path)?, (4, 4));
+        Ok(())
     }
 }

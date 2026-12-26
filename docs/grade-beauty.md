@@ -37,7 +37,7 @@ rotoisfun --grade-python "$PY" --grade-models "$ROTOISFUN_GRADE_MODELS" \
   mcp --root /absolute/path/to/shots
 ```
 
-Per-model environment variables take precedence over the directory. Restart the server after changing them. For EXR or log footage, select the input space and viewing transform from the shot's color pipeline. Use [OCIO](color.md) to feed the models a display RGB image. Keep the master and the numerical mask channels outside that view.
+Per-model environment variables take precedence over the directory. Restart the server after changing them. For EXR or log footage, select the input space and viewing transform from the shot's color pipeline. The grading worker uses [Rec.709 SDR](color.md) for inference. It reads tagged inputs and accepts an explicit scene or display encoding per shot. Use the original plate as input. Keep the source master, alpha and numerical masks outside the model view.
 
 ## Choose a control
 
