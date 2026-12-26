@@ -107,12 +107,14 @@ impl Server {
     async fn trace(&self, Parameters(p): Parameters<Trace>) -> CallToolResult {
         call(p).await
     }
-    #[tool(description = "List available helpers, optional weights and supported interchange.")]
+    #[tool(
+        description = "List native and registered helpers, configured inference profiles and their allowed inputs, optional weights and supported interchange."
+    )]
     fn models(&self) -> CallToolResult {
         CallToolResult::structured(helpers::list())
     }
     #[tool(
-        description = "Run an available local helper across the shot and attach its soft matte. Check models first. No model downloads."
+        description = "Run a trusted helper or configured inference profile on every plate frame and attach a soft matte. Check models first. Confirm authorization for transfers and costs before network use."
     )]
     async fn assist(&self, Parameters(p): Parameters<Assist>) -> CallToolResult {
         call(p).await
@@ -130,7 +132,7 @@ impl Server {
         call(p).await
     }
     #[tool(
-        description = "Check plate decoding, coverage and temporal stability. Review suspected jitter and flicker in context with adjacent frames. Check each split as well as alpha."
+        description = "Check plate decoding, coverage and temporal stability. Use motion_aware=true on a linked plate to distinguish real movement from local matte reversals. Optional repair_output publishes a new PNG16 sequence with bounded corrections. Review uncertain events and adjacent frames. Original project unchanged."
     )]
     async fn qc(&self, Parameters(p): Parameters<Qc>) -> CallToolResult {
         call(p).await

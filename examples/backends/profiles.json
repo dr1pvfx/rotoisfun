@@ -1,0 +1,23 @@
+{
+  "profiles": {
+    "comfy-smoke": {
+      "kind": "comfyui",
+      "url": "http://127.0.0.1:8188/api",
+      "workflow": "comfy-smoke.json",
+      "input_node": "1",
+      "output_node": "4",
+      "bindings": { "channel": ["2", "channel"] },
+      "component": "luma"
+    },
+    "comfy-birefnet": {
+      "kind": "comfyui",
+      "url": "http://127.0.0.1:8188/api",
+      "workflow": "comfy-birefnet.json",
+      "input_node": "1",
+      "output_node": "5",
+      "bindings": { "resolution": ["3", "resolution"] },
+      "component": "luma",
+      "timeout_seconds": 300
+    }
+  }
+}

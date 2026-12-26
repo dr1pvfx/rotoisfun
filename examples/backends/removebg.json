@@ -1,0 +1,15 @@
+{
+  "profiles": {
+    "removebg": {
+      "kind": "http",
+      "url": "https://api.remove.bg/v1.0/removebg",
+      "allow_remote": true,
+      "token_env": "REMOVE_BG_API_KEY",
+      "token_header": "X-Api-Key",
+      "multipart": true,
+      "image_field": "image_file",
+      "fields": { "size": "auto", "format": "png" },
+      "component": "alpha"
+    }
+  }
+}

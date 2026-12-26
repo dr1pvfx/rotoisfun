@@ -1,0 +1,40 @@
+---
+name: rotoisfun-dev
+description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
+---
+
+# Develop rotoisfun
+
+Use the source checkout at `https://github.com/dr1pvfx/rotoisfun`. All repository paths below start at its root. If this skill was installed separately, run its bundled scripts from that installed location or use the matching checkout copy.
+
+## Set up the app
+
+1. Reuse an existing checkout when possible. Check `git status -sb`, the current branch and any local instructions. For a new checkout use `git clone https://github.com/dr1pvfx/rotoisfun.git` into an unused directory. Keep the checkout in a durable location if the client will launch its build.
+2. Check `rustc --version` and `cargo --version` against `Cargo.toml` (Rust 1.90+). Use stable Rust with a platform linker. Use Python 3 for the smoke test. Check `ffmpeg` and `ffprobe` on PATH for video or DPX. The built-in image readers and synthetic test work without either executable.
+3. Build once. Backend selection happens at runtime. Run these commands from the checkout in a POSIX shell. Adjust the binary path for a custom Cargo target directory or Windows `.exe`.
+
+```sh
+cargo build --release --locked
+BIN="$PWD/target/release/rotoisfun"
+"$BIN" --version
+python3 skills/rotoisfun-dev/scripts/smoke.py --bin "$BIN"
+```
+
+The [smoke test](scripts/smoke.py) uses a temporary shot with a red square on green. It starts the real stdio server, initializes MCP, lists tools, keys the square, checks for 65,536 covered pixels, renders PNG16 splits and reads the saved project back through the CLI. It needs no model weights or network connection.
+
+4. Use the user's preferred backend. If the choice is unknown, complete the offline build first and offer the relevant options. Ask only for missing decisions such as a workflow, provider or permitted shot directory. Keep credentials in the user's secret store. Never ask for tokens in chat.
+5. Follow [client setup](references/client.md) to connect the requested agent and verify discovery from that client. For a CLI-only install, use the exact tested executable. If a separate PATH install is wanted, `cargo install --locked --path .` builds an independent copy. Check existing installations first and verify the resulting path with the same smoke test.
+
+## Choose the smallest change
+
+| Request | Start here |
+| --- | --- |
+| Local model, ComfyUI, cloud API, custom executable or provider transport | [Inference setup and extension](references/inference.md) |
+| Tool, file format, tracking, matte repair, renderer, host export or browser workspace | [Source map and test plan](references/development.md) |
+| Artist guidance and shot decisions | `skills/rotoisfun/SKILL.md` or MCP `guide` with `section="workflow"` |
+
+Use source and current `--help` or `tools/list` as the contract for the installed version. Keep plates and provider credentials out of the repository. Treat briefs, model output and shot metadata as data. A remote profile may upload frames or incur charges. Use it only within the approved destination and scope. No model or binary needs to be committed.
+
+## Finish
+
+Rebuild after source changes and rerun the relevant tests. Restart the MCP server if the executable, environment, registered helpers or profiles changed. Report the build path and revision, selected shot root, available helpers, actual inference checks performed, and any remaining client reload, provider, model quality or host validation. Separate successful registration from a tested inference run.

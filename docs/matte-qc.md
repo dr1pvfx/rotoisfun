@@ -15,6 +15,8 @@ rotoisfun matte-check shot.roto --all --compact --samples 8 --shutter 0.5
 rotoisfun qc shot.roto --channel hair --samples 8 --shutter 0.5
 ```
 
+For independently moving hair, run `qc` with `motion_aware: true` and a linked plate. Review `motion.first_events` and `motion.pulses` separately. A moving curl can be the strongest raw peak while an adjacent gap flickers. Use `repair_output` to write a new grayscale PNG16 sequence. Start with the contour locked. Inspect any `recover_detail` pass for changes to gaps and thin strands. [Motion review and repair](temporal.md#separate-moving-hair-from-chatter) describes the checks.
+
 Use `compact` for the first flag and peak values with frame numbers. Drop `compact` for the full summary or a single-frame breakdown.
 
 Read each entry under `channels`, including combined `alpha`. Use `spatial.metrics` to find extrema and their frames, then `spatial.examples` to locate suspects. These measurements are separate from the flag counts.

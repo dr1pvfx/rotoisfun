@@ -79,19 +79,67 @@ fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-fn local_reversal(width: usize, a: &Frame, b: &Frame, c: &Frame) -> (f64, usize, usize) {
+type Alignment = (isize, isize, i32);
+
+#[derive(Clone, Copy)]
+pub struct Peak {
+    pub origin: [usize; 2],
+    pub score: f64,
+    alignments: [Alignment; 2],
+}
+
+impl Peak {
+    /// Recover each pixel's actual vote in this peak so stationary background
+    /// and opaque interiors cannot outvote the moving boundary.
+    pub fn vote(self, x: usize, y: usize, w: usize, planes: [&[f32]; 3]) -> f32 {
+        if x < self.origin[0]
+            || x >= self.origin[0] + TILE
+            || y < self.origin[1]
+            || y >= self.origin[1] + TILE
+        {
+            return 0.;
+        }
+        let [a, b, c] = planes;
+        let code = |v: f32| (v * 255. + 0.5) as u8 as i32;
+        let shifted = |alpha: &[f32], (dx, dy, _): Alignment| {
+            let u = x.checked_add_signed(dx)?;
+            let v = y.checked_add_signed(dy)?;
+            if u >= w || v >= alpha.len() / w {
+                return None;
+            }
+            Some(code(alpha[v * w + u]))
+        };
+        let [left, right] = self.alignments;
+        let (Some(prev), Some(next)) = (shifted(a, left), shifted(c, right)) else {
+            return 0.;
+        };
+        let mid = code(b[y * w + x]);
+        vote(mid - prev, mid - next, left.2, right.2) as f32 / 255.
+    }
+}
+
+fn vote(u: i32, v: i32, an: i32, cn: i32) -> i32 {
+    if u * v > 0 {
+        (u.abs() - an).min(v.abs() - cn).max(0)
+    } else {
+        0
+    }
+}
+
+fn alignment(f: &Frame, b: &Frame) -> Alignment {
     // Align both neighbors to B by whole pixels. A fractional remainder can
     // change coverage by up to the non-overlapping part of the pixel footprint.
     // Discount that plus a small allowance for scanline AA and quantization.
-    let align = |f: &Frame| {
-        let shift = sub(f.center, b.center);
-        let [dx, dy] = shift.map(|v| v.round() as isize);
-        let overlap = shift.map(|v| 1. - (v - v.round()).abs());
-        let noise = ((1.06 - overlap[0] * overlap[1]) * 255.).ceil() as i32;
-        (dx, dy, noise)
-    };
-    let (ax, ay, an) = align(a);
-    let (cx, cy, cn) = align(c);
+
+    let shift = sub(f.center, b.center);
+    let [dx, dy] = shift.map(|v| v.round() as isize);
+    let overlap = shift.map(|v| 1. - (v - v.round()).abs());
+    let noise = ((1.06 - overlap[0] * overlap[1]) * 255.).ceil() as i32;
+    (dx, dy, noise)
+}
+fn local_reversal(width: usize, a: &Frame, b: &Frame, c: &Frame) -> (f64, usize, usize) {
+    let (ax, ay, an) = alignment(a, b);
+    let (cx, cy, cn) = alignment(c, b);
     // Compare only pixels in frame on all three poses.
     let x0 = -ax.min(cx).min(0);
     let y0 = -ay.min(cy).min(0);
@@ -126,9 +174,7 @@ fn local_reversal(width: usize, a: &Frame, b: &Frame, c: &Frame) -> (f64, usize,
                         // counts. A monotonic dissolve scores zero.
                         let u = middle[n] as i32 - before[n] as i32;
                         let v = middle[n] as i32 - after[n] as i32;
-                        if u * v > 0 {
-                            sum += (u.abs() - an).min(v.abs() - cn).max(0);
-                        }
+                        sum += vote(u, v, an, cn);
                     }
                 }
                 // A fixed component (e.g. a pole in a moving character's
@@ -165,6 +211,19 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// The center of the most recently evaluated three-frame window. Expose
+    /// the exact winning tile, even after the bounded raw warning list fills.
+    pub fn peak(&self) -> Option<Peak> {
+        let [.., a, b, c] = self.pending.as_slice() else {
+            return None;
+        };
+        (b.edge.0 >= EDGE).then(|| Peak {
+            origin: [b.edge.1, b.edge.2],
+            score: b.edge.0,
+            alignments: [alignment(a, b), alignment(c, b)],
+        })
+    }
+
     pub fn push(&mut self, number: i32, width: usize, plane: &[f32]) -> f64 {
         let frame = Frame::new(number, width, plane, self.pending.last());
         let area = frame.area;

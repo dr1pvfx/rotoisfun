@@ -35,7 +35,7 @@ A compact example of MCP `apply` arguments follows. Replace sample coordinates w
 
 ## Use soft coverage
 
-Check `models` for registered executables. With matching local weights, call `assist` with helper `sam3` and options `{"text":"bicycle"}`, `sam2` and `{"box":[100,200,500,700]}`, or `corridorkey2` and `{}`. Supply an id, channel, project and revision. The built-in `chroma` accepts `{"screen":"blue"}` or `{"screen":"green"}`. Keep the generated .rotoisfun media directory.
+Check `models` for registered executables and inference profiles. A ComfyUI or HTTP profile sends one RGB image for every project frame. Check approval for the destination and costs first. Choose the profile by `helper` name in `assist` and use only its allowed options. Use the rotoisfun-dev skill to add providers. With matching local weights, call `assist` with helper `sam3` and options `{"text":"bicycle"}`, `sam2` and `{"box":[100,200,500,700]}`, or `corridorkey2` and `{}`. Supply an id, channel, project and revision. The built-in `chroma` accepts `{"screen":"blue"}` or `{"screen":"green"}`. Keep the generated .rotoisfun media directory.
 
 For an exported matte from Sammie-Roto or another tool, use this edit with matching dimensions and numbering. Use component `luma` for grayscale, `alpha` for RGBA. Raster layers are below all vector operations. To extract an editable outline, call `trace` with a new id. Set `mute_raster` when evaluating only the new vector. Split off empty frames, holes and disjoint parts manually.
 
@@ -62,6 +62,8 @@ For a nested split check `comparison.metrics.extra_pixels.max` and inspect the p
 ## Resolve temporal flags
 
 Run `qc` for each requested split and `alpha`. Read `temporal.checked_windows`, `temporal.flag_count` and `first_flags`. Use `--first` and `--last` to narrow long reports. Preview the plate, alpha and overlay at the suspect frame and two frames each way. A `tile_origin` gives the top left of a suspect region in plate pixels. A single-frame dropout may indicate missing helper coverage. Re-run the affected track from a verified pose or patch that interval manually.
+
+For hair on a linked plate use MCP `qc` with `{"project":"shot.roto","channel":"hair","motion_aware":true}`. Review `motion.first_events`, especially `uncertain` and `suspect_jitter`. Also inspect `motion.pulses.first` even when every peak tracks the plate. Add `"repair_output":"review/hair-v2"` for a new grayscale PNG16 sequence. The default correction is capped at 0.20 and preserves the 50% contour. If an actual opacity pulse fills a gap, test `recover_detail:true` on a fresh output and inspect `contour_changes` and the difference view. Compare neighboring frames of the resulting sequence. Check split sums again before replacing any delivered raster.
 
 For a dense spline with verified chatter, work on a versioned copy. In this example the wheel has a key on every frame and frame 1012 is an approved pose. Supply this array to `apply` at the current revision.
 

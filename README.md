@@ -1,3 +1,20 @@
+**Copy this prompt into your coding agent**
+
+```text
+Set up https://github.com/dr1pvfx/rotoisfun for me from source. Reuse my
+checkout if present. Read skills/rotoisfun-dev/SKILL.md and skills/rotoisfun/SKILL.md.
+Build the locked release, check FFmpeg, and install the CLI and both skills.
+If unknown, ask which shots folder and inference backend I prefer. Offer
+offline tools, a local model, my ComfyUI server, or a hosted matte API.
+Configure my choice and connect stdio MCP to that shots folder. Preserve
+my other client settings and keep credentials in my environment.
+Verify CLI and MCP with the bundled synthetic smoke test. Ask before
+sending footage to a service, downloading weights or incurring costs.
+Tell me what passed, what still needs setup and how to start a shot.
+```
+
+[Setup and development skill](skills/rotoisfun-dev/SKILL.md) · [Choose an inference backend](docs/backends.md) · [Artist skill](skills/rotoisfun/SKILL.md)
+
 <p align="center">
   <img src="docs/images/wordmark.svg" width="100%" alt="rotoisfun — Rotoscoping for agents and artists">
 </p>
@@ -75,11 +92,19 @@ The artist brief ran through the local MCP workflow. Shot-specific scripts used 
 
 - **Split integrity** · Hair + clothing + exposed skin reproduced the full PNG16 alpha exactly across 244,944,000 pixels. A technical backing pass covers internal joins in the renderer. It stays out of that sum.
 - **Feature containment** · The rendered iris mattes stayed inside the eye apertures. The eye apertures stayed inside the face on all 140 frames.
-- **Motion** · The studio master had zero flagged temporal windows. The daylight master flagged 52 of 68, including movement in the curls. A separate motion-aligned comparison showed lower mean edge variation after refinement, with some larger local changes still present. These are review examples with known edge cases.
+- **Motion** · The studio master had zero flagged temporal windows. See the [daylight curl comparison](#when-a-curl-moves) for a closer look at false positives and real chatter.
 
 Only the rendered matte visualization is published here. The two source clips are by Ivan S on Pexels, [studio](https://www.pexels.com/video/a-medium-shot-of-a-woman-posing-for-the-camera-8496824/) and [daylight](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/), under the [Pexels license](https://www.pexels.com/license/).
 
 </details>
+
+### When a curl moves
+
+[![Magnified matte before repair, after repair and a map of the absolute changes. On frame 1053 a bright pulse briefly fills the gap between two curls.](docs/images/curl-qc.gif)](docs/images/curl-qc.gif)
+
+**Watch the gap at frame 1053.** A centroid-based check flagged 52 frames in the daylight portrait. Local tracking and plate colors supported real movement at all 52 peak locations. Checking the rest of the image found seven frames with concentrated opacity pulses, including this gap. The original alerts stay in the report.
+
+An independent check using OpenCV DIS flow counted **86 → 2** large deviations inside that 56 × 56 crop on frame 1053 and **311 → 122** across all 68 three-frame windows. This measures agreement with neighboring mattes. It cannot certify every strand. [See the method and limits](docs/temporal.md#daylight-portrait-check).
 
 ## Quick start
 
@@ -115,7 +140,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Read just enough geometry | `inspect` returns a shot summary or one shape sampled at a frame. |
 | Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
 | Measure motion | `trackers` lists native methods. `track_points` probes landmarks. `track` propagates one or more Béziers and reports uncertain frames. |
-| Get a mask | `assist` runs a local helper and `trace` fits an outline to its result. |
+| Get a mask | `assist` runs a registered helper or model profile and `trace` fits an outline to its result. |
 | Check the result | Start with `matte_check` and `{"all":true,"compact":true}`. Use `preview` on a full-resolution crop and `qc` to expand temporal warnings. |
 
 ### Codex
@@ -125,6 +150,7 @@ From the checkout, link the skill and register the server. Replace the shot dire
 ```sh
 mkdir -p "$HOME/.codex/skills"
 ln -s "$PWD/skills/rotoisfun" "$HOME/.codex/skills/rotoisfun"
+ln -s "$PWD/skills/rotoisfun-dev" "$HOME/.codex/skills/rotoisfun-dev"
 codex mcp add rotoisfun -- "$(command -v rotoisfun)" mcp --root /absolute/path/to/shots
 ```
 
@@ -240,13 +266,15 @@ rotoisfun qc demo.roto --channel ring --samples 8 --shutter 0.5
 rotoisfun render demo.roto --format exr --channel ring --output demo-exr --samples 8 --shutter 0.5 --check-temporal
 ```
 
+For a linked plate, run `rotoisfun qc shot.roto --channel hair --motion-aware` to check local motion. Add `--repair-output review/hair-v2` to save a corrected PNG16 sequence. The original stays untouched. The default protects the half-coverage contour. [Detail recovery](docs/temporal.md#separate-moving-hair-from-chatter) can also reopen a pulsing gap.
+
 **`--check-temporal`** checks every delivered plane before publishing the directory. A wobble in the glass can hide inside a perfect car silhouette. For a multichannel EXR or `png-splits`, a warning on any split or the combined alpha stops the render. The MCP equivalent is `"check_temporal": true`.
 
 For verified chatter in densely keyed splines, [`stabilize`](docs/temporal.md#correct-a-dense-track) lets you pin approved poses and limit corrections in pixels. Review the result at speed. Deliberate reversals can trigger warnings, and a slow drift can pass. See [what the checks measure](docs/temporal.md).
 
 ## Helpers and model downloads
 
-Run `rotoisfun models` for the machine-readable catalog and available registrations. Registration identifies an executable. It does not check the runtime, GPU or weights. Review each publisher's terms and access requirements before using a model.
+Run `rotoisfun models` for the machine-readable catalog and available registrations. Discovery lists registered names without testing the service, GPU or weights. Review each publisher's terms and access requirements before using a model.
 
 | Helper | Use | Setup and weights |
 | --- | --- | --- |
@@ -255,9 +283,22 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 | `sam3` | Segment matching objects from text | [Setup](docs/sam.md) · [SAM 3 weights](https://huggingface.co/facebook/sam3/tree/main) |
 | `sam2` | Follow an instance from a box | [Setup and all sizes](docs/sam.md) · [SAM 2.1 Large](https://huggingface.co/facebook/sam2.1-hiera-large/tree/main) |
 | `corridorkey2` | Green or blue screen, soft alpha, optional hints | [Setup](docs/corridorkey.md) · [CorridorKey 2.0 weights](https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main) |
+| `comfy-birefnet` | Foreground extraction through ComfyUI | [Setup](docs/backends.md) · [BiRefNet v2 weights](https://huggingface.co/Comfy-Org/BiRefNet-v2/tree/main/background_removal) |
 | External masks | Import PNG or RGBA EXR sequences | [Sammie-Roto](https://github.com/Zarxrax/Sammie-Roto) · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
 
 [Extend the tool with an executable](docs/helpers.md) in any language. Helpers are registered explicitly at startup. No shell is exposed to MCP. Raster layers preserve fractional coverage. Vectorization follows the largest exterior and needs separate work for holes, fine hair, disjoint parts and changing topology.
+
+### Use your own backend
+
+One build supports offline tools, executable helpers, ComfyUI graphs and synchronous HTTP APIs. Pass a trusted profile file at launch. MCP callers pick a registered name with `assist`. They cannot supply a new server URL or workflow. Each network job sends **one RGB image per frame** across the whole shot. Check the destination, retention and cost before using real footage.
+
+```sh
+profiles="$PWD/examples/backends/profiles.json"
+rotoisfun --backends "$profiles" models
+rotoisfun --backends "$profiles" mcp --root /absolute/path/to/shots
+```
+
+[ComfyUI and HTTP setup](docs/backends.md) · [Example workflows and profiles](examples/backends/) · [Write your own adapter](skills/rotoisfun-dev/references/inference.md)
 
 ## Deliver
 

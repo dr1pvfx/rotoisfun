@@ -1,0 +1,14 @@
+{
+  "profiles": {
+    "cloud-mask": {
+      "kind": "http",
+      "url": "https://matte.example.invalid/v1/predict",
+      "allow_remote": true,
+      "token_env": "ROTOISFUN_MATTE_TOKEN",
+      "fields": { "model": "your-deployed-model" },
+      "options": ["text"],
+      "component": "luma",
+      "timeout_seconds": 120
+    }
+  }
+}

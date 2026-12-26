@@ -432,6 +432,21 @@ impl Run for Export {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Qc {
+    /// Check local alpha reversals against independently measured plate motion.
+    #[arg(long)]
+    #[serde(default)]
+    motion_aware: bool,
+    /// New directory for motion-aware repairs of this channel as grayscale PNG16.
+    /// Implies motion-aware. Leaves the source and project untouched.
+    #[arg(long)]
+    repair_output: Option<PathBuf>,
+    /// Limit per-pixel changes in linear alpha (0..1, default 0.2).
+    #[arg(long)]
+    max_correction: Option<f32>,
+    /// Allow supported detail recovery across 50% alpha near coherent pulses.
+    #[arg(long)]
+    #[serde(default)]
+    recover_detail: bool,
     project: PathBuf,
     #[arg(long)]
     first: Option<i32>,
@@ -453,15 +468,38 @@ impl Run for Qc {
         let first = self.first.unwrap_or(p.first);
         let last = self.last.unwrap_or(p.last);
         p.range(first, last)?;
+        let mut motion = if self.motion_aware || self.repair_output.is_some() {
+            Some(crate::motion_qc::Review::new(
+                &p,
+                first,
+                last,
+                self.repair_output.as_deref(),
+                self.max_correction,
+                self.recover_detail,
+            )?)
+        } else {
+            ensure!(
+                self.max_correction.is_none() && !self.recover_detail,
+                "max_correction and recover_detail require motion_aware or repair_output"
+            );
+            None
+        };
         let mut scan = crate::temporal::Scan::default();
         let mut min = f64::INFINITY;
         let mut max = 0f64;
         for f in first..=last {
-            if p.source.is_some() {
-                media::plate(&p, f)?;
-            }
+            let plate = p.source.as_ref().map(|_| media::plate(&p, f)).transpose()?;
             let r = render::render(&p, f as f64, self.samples, self.shutter)?;
             let area = scan.push(f, p.width as usize, r.plane(&self.channel)?);
+            if let Some(review) = &mut motion {
+                review.push(
+                    f,
+                    plate.context("motion review requires a plate")?,
+                    r.plane(&self.channel)?,
+                    area,
+                    scan.peak(),
+                )?;
+            }
             min = min.min(area);
             max = max.max(area);
         }
@@ -471,6 +509,9 @@ impl Run for Qc {
         report["last"] = json!(last);
         report["channel"] = json!(self.channel);
         report["range_pixels"] = json!([min, max]);
+        if let Some(review) = motion {
+            report["motion"] = review.finish()?;
+        }
         Ok(report)
     }
 }

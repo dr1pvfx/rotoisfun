@@ -1,8 +1,8 @@
 //! Shared MCP / CLI entry points. Each solve owns its tracking state, even
 //! when multiple projects are open on the same stdio server.
-mod dense;
+pub(crate) mod dense;
 mod fit;
-mod flow;
+pub(crate) mod flow;
 mod prior;
 mod spline;
 

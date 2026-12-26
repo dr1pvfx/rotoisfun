@@ -14,8 +14,12 @@ use std::{
     sync::OnceLock,
 };
 
-static HELPERS: OnceLock<BTreeMap<String, PathBuf>> = OnceLock::new();
-pub fn register(entries: Vec<String>) -> Result<()> {
+enum Helper {
+    Executable(PathBuf),
+    Backend(Box<crate::backends::Profile>),
+}
+static HELPERS: OnceLock<BTreeMap<String, Helper>> = OnceLock::new();
+pub fn register(entries: Vec<String>, backends: Option<PathBuf>) -> Result<()> {
     let mut map = BTreeMap::new();
     for entry in entries {
         let (name, path) = entry
@@ -27,9 +31,18 @@ pub fn register(entries: Vec<String>) -> Result<()> {
         );
         let path = PathBuf::from(path).canonicalize()?;
         ensure!(path.is_file(), "helper must be an executable file");
-        map.insert(name.into(), path);
+        map.insert(name.into(), Helper::Executable(path));
     }
-    HELPERS.set(map).expect("register once");
+    if let Some(path) = backends {
+        for (name, profile) in crate::backends::load(&path)? {
+            ensure!(
+                !matches!(name.as_str(), "chroma" | "guided") && !map.contains_key(&name),
+                "reserved or duplicate helper {name}"
+            );
+            map.insert(name, Helper::Backend(Box::new(profile)));
+        }
+    }
+    assert!(HELPERS.set(map).is_ok(), "register once");
     Ok(())
 }
 pub fn list() -> Value {
@@ -45,6 +58,16 @@ pub fn list() -> Value {
             )
             .collect::<Vec<_>>()
     );
+    let backends: BTreeMap<_, _> = HELPERS
+        .get()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, helper)| match helper {
+            Helper::Backend(profile) => Some((name, profile.describe())),
+            Helper::Executable(_) => None,
+        })
+        .collect();
+    result["backends"] = json!(backends);
     result
 }
 #[derive(Deserialize)]
@@ -109,10 +132,29 @@ pub fn assist(p: &mut Project, a: &Assist) -> Result<tempfile::TempDir> {
             component: "luma".into(),
         }
     } else {
-        let exe = HELPERS
-            .get()
-            .and_then(|m| m.get(&a.helper))
-            .context("unknown helper, register with --register NAME=EXECUTABLE at startup")?;
+        let helper = HELPERS.get().and_then(|m| m.get(&a.helper)).context(
+            "unknown helper, use --register NAME=EXECUTABLE or --backends FILE at startup",
+        )?;
+        let exe = match helper {
+            Helper::Executable(exe) => exe,
+            Helper::Backend(profile) => {
+                let r = Raster {
+                    id: a.id.clone(),
+                    channel: a.channel.clone(),
+                    source: output.join("alpha.####.png").to_string_lossy().to_string(),
+                    component: profile.component().into(),
+                    mode: Mode::Add,
+                    enabled: true,
+                    first: p.first,
+                    last: p.last,
+                };
+                // Validate the requested ID and channel before submitting paid work.
+                p.rasters.push(r);
+                p.validate()?;
+                profile.run(p, p.rasters.last().unwrap(), &opts)?;
+                return Ok(dest);
+            }
+        };
         let mut cmd = Command::new(exe);
         if let Some(root) = store::root() {
             cmd.env("ROTOISFUN_ROOT", root);

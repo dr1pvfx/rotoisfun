@@ -1,4 +1,5 @@
 mod api;
+mod backends;
 mod edit;
 mod gmask;
 mod guided;
@@ -12,6 +13,7 @@ mod mcp;
 mod media;
 mod model;
 mod motion;
+mod motion_qc;
 mod render;
 mod store;
 mod temporal;
@@ -34,6 +36,9 @@ struct Cli {
     /// Register a trusted executable as NAME=PATH. Repeat for multiple helpers.
     #[arg(long = "register", global = true)]
     helpers: Vec<String>,
+    /// Trusted inference profiles for ComfyUI or HTTP services. Read only at startup.
+    #[arg(long, global = true)]
+    backends: Option<PathBuf>,
     /// Upper bound for the shared CPU pool (defaults to available parallelism).
     #[arg(long, global = true)]
     threads: Option<usize>,
@@ -83,7 +88,7 @@ enum Action {
     },
     /// Vectorize the main outline of a raster layer.
     Trace(Trace),
-    /// Run a registered local model or the built-in chroma key.
+    /// Run a trusted local helper, configured inference profile or native matte helper.
     Assist {
         #[command(flatten)]
         request: Assist,
@@ -94,7 +99,7 @@ enum Action {
     Models,
     /// Read the embedded agent workflow, recipes, or edge and motion guidance.
     Guide(Guide),
-    /// Render RGBA PNG or split-channel EXR sequences.
+    /// Render RGBA PNG, grayscale PNG splits or split-channel EXR sequences.
     Render(Render),
     /// Write a Nuke .nk, Flame GMask Tracer .mask or Flame Batch .py.
     Export(Export),
@@ -120,7 +125,7 @@ enum Action {
     },
 }
 fn execute(cli: Cli) -> Result<Option<Value>> {
-    helpers::register(cli.helpers)?;
+    helpers::register(cli.helpers, cli.backends)?;
     if let Some(threads) = cli.threads {
         ensure!(threads > 0, "threads must be positive");
         rayon::ThreadPoolBuilder::new()
