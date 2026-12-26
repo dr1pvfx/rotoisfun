@@ -9,6 +9,7 @@ mod media;
 mod model;
 mod render;
 mod store;
+mod temporal;
 mod trace;
 mod track;
 mod viewer;
@@ -76,7 +77,7 @@ enum Action {
     Render(Render),
     /// Write a Nuke .nk, Flame GMask Tracer .mask or Flame Batch .py.
     Export(Export),
-    /// Scan a range for bad plates or suspicious area changes.
+    /// Check plate decoding, matte coverage and temporal stability across a range.
     Qc(Qc),
     /// Print JSON Schema for .roto projects or edit arrays.
     Schema {

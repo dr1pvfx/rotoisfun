@@ -51,7 +51,7 @@ impl Server {
         call(p).await
     }
     #[tool(
-        description = "Apply atomic edits at the expected revision. Cubic points p are pixels, i and o are relative handle offsets. Stack order is back to front within each channel."
+        description = "Apply atomic edits at the expected revision. Cubic points p are pixels, i and o are relative handle offsets. Stack order is back to front within each channel. Use stabilize for bounded corrections to consecutive keyed frames after reviewing jitter."
     )]
     async fn apply(&self, Parameters(p): Parameters<Apply>) -> CallToolResult {
         call(p).await
@@ -92,7 +92,7 @@ impl Server {
         call(p).await
     }
     #[tool(
-        description = "Render an inclusive range of RGBA PNGs or multichannel EXRs to a new directory."
+        description = "Render RGBA PNGs or multichannel EXRs. Set check_temporal on runs of 3+ frames to withhold output if any delivered channel triggers temporal QC."
     )]
     async fn render(&self, Parameters(p): Parameters<Render>) -> CallToolResult {
         call(p).await
@@ -104,7 +104,7 @@ impl Server {
         call(p).await
     }
     #[tool(
-        description = "Check plate decoding and matte coverage, flag empty/full frames and large area changes. Complement with visual review."
+        description = "Check plate decoding, coverage and temporal stability. Review suspected jitter and flicker in context with adjacent frames. Check each split as well as alpha."
     )]
     async fn qc(&self, Parameters(p): Parameters<Qc>) -> CallToolResult {
         call(p).await

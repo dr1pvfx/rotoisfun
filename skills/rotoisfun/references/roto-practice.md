@@ -26,4 +26,8 @@ Compare the [Foundry Roto reference](https://learn.foundry.com/nuke/content/refe
 
 ## Review
 
+Watch the matte in motion against the plate. For a rigid pan, follow a small detail such as a wheel hub and check whether the edge changes position relative to that detail. Inspect the combined alpha for seams between split mattes. Two adjacent edges at 50% coverage yield only 75% when composited over each other. Where the subject is opaque, tuck one split under the other far enough to cover the transition. Preserve genuine holes and transparent detail.
+
+Treat position reversals, coverage pulses and local alpha changes as review cues. Cuts, contact, fast rotations and occlusions can trigger legitimate changes. For wobbly raster mattes, repair tracking or propagation from a good frame, preserve soft coverage and add local spline corrections. Averaging unaligned frames can leave a moving double edge.
+
 Check black, white and a high-contrast color if available. Scrub at speed for chatter, then step frame by frame through turns, overlaps and holdouts. Test full black outside the requested matte, full coverage on intended solid interiors, no pinholes and plausible edge rolloff. Deliberate partial transparency and full-frame subjects are valid exceptions. Check each plane separately, then their union. Check combinations against the brief where two deliverables overlap. Never multiply alpha twice when previewing premultiplied images.

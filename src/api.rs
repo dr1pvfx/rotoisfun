@@ -277,6 +277,10 @@ pub struct Render {
     #[arg(long, default_value_t = 0.5)]
     #[serde(default = "half")]
     shutter: f64,
+    /// Withhold output if temporal QC flags any rendered matte (3+ frames).
+    #[arg(long)]
+    #[serde(default)]
+    check_temporal: bool,
 }
 impl Run for Render {
     fn run(self) -> Result<Value> {
@@ -296,27 +300,58 @@ impl Run for Render {
             .prefix(".roto-render-")
             .tempdir_in(parent)?;
         let start = Instant::now();
-        // Keep the frame fan-out bounded even on very wide machines.
-        let bytes = p.width as usize * p.height as usize * (32 + 12 * p.channels().len());
-        let batch = (1024 * 1024 * 1024 / bytes).clamp(1, rayon::current_num_threads().min(8));
-        for start in (first..=last).step_by(batch) {
-            (start..=(start + batch as i32 - 1).min(last))
-                .into_par_iter()
-                .try_for_each(|f| -> Result<()> {
-                    let frame = render::render(&p, f as f64, self.samples, self.shutter)?;
-                    let dest = temp.path().join(format!("matte.{f:04}.{}", self.format));
-                    match (self.format.as_str(), &self.channel) {
-                        ("exr", None) => frame.exr(&dest),
-                        ("exr", Some(c)) => frame.exr_channel(&dest, c),
-                        _ => frame.png(&dest, self.channel.as_deref().unwrap_or("alpha")),
-                    }
-                })?;
+        let encode = |f: i32, frame: &render::Frame| {
+            let dest = temp.path().join(format!("matte.{f:04}.{}", self.format));
+            match (self.format.as_str(), &self.channel) {
+                ("exr", None) => frame.exr(&dest),
+                ("exr", Some(c)) => frame.exr_channel(&dest, c),
+                _ => frame.png(&dest, self.channel.as_deref().unwrap_or("alpha")),
+            }
+        };
+        let mut checked = Vec::new();
+        if self.check_temporal {
+            ensure!(
+                last - first >= 2,
+                "temporal checks require at least three frames"
+            );
+            checked.push(self.channel.clone().unwrap_or_else(alpha));
+            if self.format == "exr" && self.channel.is_none() {
+                checked.extend(p.channels());
+            }
+            // Scan the actual pre-encode samples in order. Each matte keeps
+            // only a rolling history and the renderer still parallelizes rows.
+            let mut scans: Vec<_> = checked
+                .iter()
+                .map(|_| crate::temporal::Scan::default())
+                .collect();
+            for f in first..=last {
+                let frame = render::render(&p, f as f64, self.samples, self.shutter)?;
+                for (scan, name) in scans.iter_mut().zip(&checked) {
+                    scan.push(f, p.width as usize, frame.plane(name)?);
+                    scan.check(name, f == last)?;
+                }
+                encode(f, &frame)?;
+            }
+        } else {
+            // Keep the frame fan-out bounded even on very wide machines.
+            let bytes = p.width as usize * p.height as usize * (32 + 12 * p.channels().len());
+            let batch = (1024 * 1024 * 1024 / bytes).clamp(1, rayon::current_num_threads().min(8));
+            for start in (first..=last).step_by(batch) {
+                (start..=(start + batch as i32 - 1).min(last))
+                    .into_par_iter()
+                    .try_for_each(|f| {
+                        encode(
+                            f,
+                            &render::render(&p, f as f64, self.samples, self.shutter)?,
+                        )
+                    })?
+            }
         }
         ensure!(!out.exists(), "output appeared during render");
         fs::rename(temp.path(), &out)?;
         let elapsed = start.elapsed().as_secs_f64();
         Ok(
-            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"seconds":elapsed,"frames_per_second":(last-first+1) as f64/elapsed}),
+            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"seconds":elapsed,"temporally_checked":checked,"frames_per_second":(last-first+1) as f64/elapsed}),
         )
     }
 }
@@ -397,40 +432,25 @@ impl Run for Qc {
         let first = self.first.unwrap_or(p.first);
         let last = self.last.unwrap_or(p.last);
         p.range(first, last)?;
-        let mut issues = vec![];
-        let mut prev = None;
+        let mut scan = crate::temporal::Scan::default();
         let mut min = f64::INFINITY;
         let mut max = 0f64;
-        let mut total = 0;
         for f in first..=last {
             if p.source.is_some() {
                 media::plate(&p, f)?;
             }
             let r = render::render(&p, f as f64, self.samples, self.shutter)?;
-            let a = r.plane(&self.channel)?;
-            let area = a.iter().map(|&v| v as f64).sum::<f64>();
+            let area = scan.push(f, p.width as usize, r.plane(&self.channel)?);
             min = min.min(area);
             max = max.max(area);
-            let issue = if area == 0. {
-                Some("empty")
-            } else if area == a.len() as f64 {
-                Some("full")
-            } else if prev.is_some_and(|v: f64| v > 0. && (area - v).abs() > 0.25 * v) {
-                Some("area change >25%")
-            } else {
-                None
-            };
-            if let Some(reason) = issue {
-                total += 1;
-                if issues.len() < 100 {
-                    issues.push(json!({"frame":f,"reason":reason,"coverage_pixels":area}))
-                }
-            }
-            prev = Some(area);
         }
-        Ok(
-            json!({"revision":p.revision,"first":first,"last":last,"range_pixels":[min,max],"flag_count":total,"first_flags":issues}),
-        )
+        let mut report = scan.finish();
+        report["revision"] = json!(p.revision);
+        report["first"] = json!(first);
+        report["last"] = json!(last);
+        report["channel"] = json!(self.channel);
+        report["range_pixels"] = json!([min, max]);
+        Ok(report)
     }
 }
 #[derive(Debug, Args, Deserialize, JsonSchema)]

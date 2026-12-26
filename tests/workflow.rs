@@ -267,6 +267,47 @@ fn native_mcp_stdio_roundtrip() {
     assert_eq!(read()["result"]["structuredContent"]["gmask"]["splines"], 1);
     let setup = fs::read_to_string(dir.path().join("edited.mask")).unwrap();
     assert!(setup.starts_with("Module Mask\n") && setup.contains("Node GMask\n"));
+    // A one-frame excursion is visible to an agent, and a checked delivery
+    // remains unpublished until the offending motion is corrected.
+    send(request(
+        15,
+        "init",
+        json!({"project":"track.roto","width":64,"height":48,"last":3}),
+    ));
+    assert_eq!(read()["result"]["structuredContent"]["revision"], 0);
+    let pose = |frame, x| {
+        json!({"op":"polygon","id":"patch","frame":frame,
+        "points":[[x,10],[x+10,10],[x+10,20],[x,20]]})
+    };
+    send(request(
+        16,
+        "apply",
+        json!({"project":"track.roto","revision":0,
+        "edits":[pose(1,10),pose(2,11),pose(3,10)]}),
+    ));
+    assert_eq!(read()["result"]["structuredContent"]["revision"], 1);
+    send(request(17, "qc", json!({"project":"track.roto"})));
+    assert_eq!(
+        read()["result"]["structuredContent"]["temporal"]["first_flag"]["frame"],
+        2
+    );
+    let render = json!({"project":"track.roto","output":"checked","check_temporal":true});
+    send(request(18, "render", render.clone()));
+    assert_eq!(read()["result"]["isError"], true);
+    assert!(!dir.path().join("checked").exists());
+    send(request(
+        19,
+        "apply",
+        json!({"project":"track.roto","revision":1,
+        "edits":[{"op":"stabilize","id":"patch","first":1,"last":3,"max_shift":1,"strength":1}]}),
+    ));
+    assert_eq!(read()["result"]["structuredContent"]["revision"], 2);
+    send(request(20, "render", render));
+    assert_eq!(
+        read()["result"]["structuredContent"]["temporally_checked"],
+        json!(["alpha"])
+    );
+    assert!(dir.path().join("checked/matte.0002.png").is_file());
     drop(input);
     assert!(child.wait().unwrap().success());
 }

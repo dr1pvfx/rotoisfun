@@ -45,13 +45,25 @@ For an exported matte from Sammie-Roto or another tool, use this edit with match
 
 For a rough full-shot raster, try the built-in `guided` helper with `{"raster":"rough","radius":5,"epsilon":0.001}` and the same output channel. It fits coverage to local plate luminance and disables the original layer. Check for background texture leaking into the edge, especially on similarly bright surfaces. Disable the new result and re-enable the original if worse. Compare the [guided filtering paper](https://pubmed.ncbi.nlm.nih.gov/23599054/).
 
+## Resolve temporal flags
+
+Run `qc` for each requested split and `alpha`. Read `temporal.checked_windows`, `temporal.flag_count` and `first_flags`. Use `--first` and `--last` to narrow long reports. Preview the plate, alpha and overlay at the suspect frame and two frames each way. A `tile_origin` gives the top left of a suspect region in plate pixels. A single-frame dropout may indicate missing helper coverage. Re-run the affected track from a verified pose or patch that interval manually.
+
+For a dense spline with verified chatter, work on a versioned copy. In this example the wheel has a key on every frame and frame 1012 is an approved pose. Supply this array to `apply` at the current revision.
+
+```json
+[{"op":"stabilize","id":"front tire","first":1001,"last":1020,"strength":0.8,"max_shift":1.0,"pinned":[1012]}]
+```
+
+The edit moves existing anchors toward their neighbors with a centered three-frame filter. `strength` runs from 0 to 1. `max_shift` bounds the full-strength correction in plate pixels. Larger changes protect the pose and its neighbors. The range endpoints, optional pins, holds, gaps, relative handles and styles stay intact. Sparse keys need manual adjustment. Compare the result against the plate before adopting it.
+
 ## Handoff
 
 ```sh
 rotoisfun inspect shot.roto --id 'front tire' --frame 1006
 rotoisfun preview shot.roto --frame 1006 --view overlay --max 0 --samples 8 --output check-1006.png
 rotoisfun qc shot.roto --channel wheel --samples 8 --shutter 0.5
-rotoisfun render shot.roto --output delivery/v01 --format exr --samples 8 --shutter 0.5
+rotoisfun render shot.roto --output delivery/v01 --format exr --samples 8 --shutter 0.5 --check-temporal
 rotoisfun export shot.roto --output delivery/shot.nk
 rotoisfun export shot.roto --channel wheel --output delivery/wheel.mask
 rotoisfun export shot.roto --output delivery/shot.py --samples 8 --shutter 0.5

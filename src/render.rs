@@ -295,12 +295,13 @@ fn flatten(out: &mut Vec<[V; 2]>, [a, b, c, d]: [V; 4], depth: u8) {
     }
 }
 
-const AA: usize = 8;
 struct Row {
     stack: Vec<f32>,
     mask: Vec<f32>,
     distance2: Vec<f32>,
-    scans: [Vec<f32>; AA],
+    edges: Vec<[V; 2]>,
+    cuts: Vec<f32>,
+    crossings: Vec<[f64; 2]>,
 }
 
 impl Row {
@@ -309,7 +310,9 @@ impl Row {
             stack: vec![0.0; width],
             mask: vec![0.0; width],
             distance2: vec![0.0; width],
-            scans: Default::default(),
+            edges: Vec::new(),
+            cuts: Vec::new(),
+            crossings: Vec::new(),
         }
     }
 
@@ -332,6 +335,9 @@ impl Row {
         if path.radius > 0.0 {
             self.distance2[x.clone()].fill(halo * halo);
         }
+        self.edges.clear();
+        self.cuts.clear();
+        self.cuts.extend([y, y + 1.0]);
         for &[a, b] in &path.edges {
             let (lo, hi) = if a[1] <= b[1] { (a, b) } else { (b, a) };
             if lo[1] >= y + 1.0 + path.radius || hi[1] <= y - path.radius {
@@ -343,33 +349,33 @@ impl Row {
             if lo[1] == hi[1] || lo[1] >= y + 1.0 || hi[1] <= y {
                 continue;
             }
-            let slope = (hi[0] - lo[0]) / (hi[1] - lo[1]);
-            for (sub, xs) in self.scans.iter_mut().enumerate() {
-                let v = y + (sub as f32 + 0.5) / AA as f32;
-                // Half-open intervals count a shared vertex only once.
-                if v >= lo[1] && v < hi[1] {
-                    xs.push(lo[0] + (v - lo[1]) * slope - x.start as f32);
+            self.edges.push([lo, hi]);
+            for h in [lo[1], hi[1]] {
+                if y < h && h < y + 1.0 {
+                    self.cuts.push(h);
                 }
             }
         }
-        for xs in &mut self.scans {
-            xs.sort_unstable_by(f32::total_cmp);
-            for pair in xs.chunks_exact(2) {
-                span(mask, pair[0], pair[1]);
-            }
-            xs.clear();
-        }
+        coverage(
+            mask,
+            &self.edges,
+            &mut self.crossings,
+            &mut self.cuts,
+            x.start as f64,
+        );
         if path.radius > 0.0 {
+            let at_edge = feather(0.5, path.radius);
             for (coverage, &d2) in mask.iter_mut().zip(&self.distance2[x.clone()]) {
-                if d2 < halo * halo {
-                    let distance = if *coverage == 0.0 {
-                        -d2.sqrt()
-                    } else if *coverage >= 1.0 {
-                        d2.sqrt()
-                    } else {
-                        *coverage - 0.5
-                    };
-                    *coverage = feather(distance, path.radius);
+                if d2 < halo * halo || (*coverage > 0.0 && *coverage < 1.0) {
+                    // Across a diagonal, a partly covered pixel center may
+                    // already be over half a pixel from the nearest edge.
+                    // Extend the profile continuously into the halo, with
+                    // opposite offsets for the inside and outside edges.
+                    let offset = *coverage - 0.5;
+                    *coverage = feather(offset, path.radius);
+                    if d2 > 0.25 {
+                        *coverage += 2.0 * offset * (feather(d2.sqrt(), path.radius) - at_edge);
+                    }
                 }
             }
         }
@@ -389,26 +395,96 @@ fn blend(mode: &Mode, a: f32, b: f32) -> f32 {
     }
 }
 
-// Evaluate horizontal coverage analytically. Interior runs have constant weight.
-fn span(row: &mut [f32], left: f32, right: f32) {
-    let left = left.max(0.0);
-    let right = right.min(row.len() as f32);
-    if right <= left {
+fn coverage(
+    mask: &mut [f32],
+    edges: &[[V; 2]],
+    crossings: &mut Vec<[f64; 2]>,
+    cuts: &mut Vec<f32>,
+    origin: f64,
+) {
+    if edges.is_empty() {
         return;
     }
-    let i = left as usize;
-    let j = right as usize;
-    let weight = 1.0 / AA as f32;
-    if i == j {
-        row[i] += (right - left) * weight;
-        return;
+    // Between consecutive vertices each inside run is a trapezoid.
+    // Integrate its area to avoid vertical sample grid quantization.
+    cuts.sort_unstable_by(f32::total_cmp);
+    cuts.dedup();
+    let dense = cuts.len() > 32;
+    if dense {
+        cuts[1] = cuts[0] + 1.0;
+        cuts.truncate(2);
     }
-    row[i] += (1.0 - (left - i as f32)) * weight;
-    for v in &mut row[i + 1..j] {
-        *v += weight;
+    for cut in cuts.windows(2) {
+        let top = cut[0] as f64;
+        let bottom = cut[1] as f64;
+        let height = bottom - top;
+        // Bound work for unusually dense geometry and preserve even/odd
+        // fill when two edges swap order inside this strip.
+        if dense || !strip(mask, edges, crossings, origin, [top, bottom], height) {
+            for i in 0..16 {
+                let mid = top + (i as f64 + 0.5) * height / 16.0;
+                strip(mask, edges, crossings, origin, [mid, mid], height / 16.0);
+            }
+        }
     }
-    if j < row.len() {
-        row[j] += (right - j as f32) * weight;
+}
+
+fn strip(
+    mask: &mut [f32],
+    edges: &[[V; 2]],
+    crossings: &mut Vec<[f64; 2]>,
+    origin: f64,
+    [a, b]: [f64; 2],
+    weight: f64,
+) -> bool {
+    crossings.clear();
+    for &[lo, hi] in edges {
+        if a < lo[1] as f64 || a >= hi[1] as f64 {
+            continue;
+        }
+        let t = |v: f64| (v - lo[1] as f64) / (hi[1] as f64 - lo[1] as f64);
+        let at = |v| lo[0] as f64 - origin + t(v) * (hi[0] as f64 - lo[0] as f64);
+        crossings.push([at(a), at(b)]);
+    }
+    crossings.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then_with(|| a[1].total_cmp(&b[1])));
+    if crossings.windows(2).any(|p| p[0][1] > p[1][1]) {
+        return false;
+    }
+    for pair in crossings.chunks_exact(2) {
+        trapezoid(mask, pair[0], pair[1], weight);
+    }
+    true
+}
+
+// Average of clamp(x(y) - column, 0, 1) along one linear edge. Integrate the
+// ramp and the saturated interval separately to avoid cancellation off plate.
+fn left_area([a, b]: [f64; 2], column: f64) -> f64 {
+    let lo = a.min(b) - column;
+    let hi = a.max(b) - column;
+    if hi <= 0.0 {
+        0.0
+    } else if lo >= 1.0 {
+        1.0
+    } else if lo >= 0.0 && hi <= 1.0 {
+        (lo + hi) * 0.5
+    } else {
+        let a = lo.max(0.0);
+        let b = hi.min(1.0);
+        ((b - a) * (b + a) * 0.5 + (hi - 1.0).max(0.0)) / (hi - lo)
+    }
+}
+
+fn trapezoid(row: &mut [f32], left: [f64; 2], right: [f64; 2], weight: f64) {
+    let start = (left[0].min(left[1]) as usize).min(row.len());
+    let end = (right[0].max(right[1]).ceil() as usize).min(row.len());
+    let i = (left[0].max(left[1]).ceil() as usize).min(end);
+    let j = (right[0].min(right[1]) as usize).clamp(i, end);
+    for v in &mut row[i..j] {
+        *v += weight as f32;
+    }
+    for x in (start..i).chain(j..end) {
+        let area = left_area(right, x as f64) - left_area(left, x as f64);
+        row[x] += (area * weight) as f32;
     }
 }
 
@@ -523,6 +599,56 @@ mod tests {
         assert_eq!(frame.alpha[16 + 3], 0.0);
         assert_eq!(frame.alpha[3 * 16 + 3], 1.0);
         Ok(())
+    }
+
+    #[test]
+    fn constant_vertical_speed_yields_linear_alpha_and_preserves_thin_detail() -> Result<()> {
+        let mut s = shape("body", "main", Mode::Add, rect(1.0, 2.0, 10.0, 5.0));
+        s.keys.insert(3, rect(1.0, 3.0, 10.0, 6.0));
+        let fine = shape("wire", "wire", Mode::Add, rect(2.0, 0.0, 8.0, 1.0 / 32.0));
+        let p = project(vec![s, fine]);
+        for i in 0..=64 {
+            let frame = render(&p, 1.0 + i as f64 / 32.0, 1, 0.0)?;
+            let alpha = frame.plane("main")?;
+            assert_eq!(alpha[2 * 16 + 5], 1.0 - i as f32 / 64.0);
+            assert_eq!(alpha[5 * 16 + 5], i as f32 / 64.0);
+            assert_eq!(alpha.iter().sum::<f32>(), 27.0);
+            assert_eq!(frame.plane("wire")?[4], 1.0 / 32.0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sloped_feather_is_continuous_through_partial_coverage() {
+        let mut row = Row::new(16);
+        let mut prev = 1.0;
+        for i in 0..=192 {
+            let y = 1.875 + i as f32 / 64.0;
+            let mut k = rect(0.0, y, 16.0, 9.0);
+            k.points[1].p[1] += 4.0;
+            k.feather = 1.5;
+            row.stack.fill(0.0);
+            row.apply(&Contour::new(&Mode::Add, k, 16), 5.0);
+            let a = row.stack[8];
+            assert!((0.0..=0.016).contains(&(prev - a)), "{i}: {prev} to {a}");
+            prev = a;
+        }
+        assert_eq!(prev, 0.0);
+    }
+
+    #[test]
+    fn shallow_edges_preserve_area_and_crossing_edges_use_even_odd_fill() {
+        let mut row = Row::new(16);
+        let mut triangle = rect(1.0, 0.25, 13.0, 0.75);
+        triangle.points.pop();
+        row.apply(&Contour::new(&Mode::Add, triangle, 16), 0.0);
+        assert!((row.stack.iter().sum::<f32>() - 3.0).abs() < 1e-5);
+        assert!((row.stack[1] - 1.0 / 48.0).abs() < 1e-6);
+        row.stack.fill(0.0);
+        let mut crossed = rect(0.0, 0.0, 8.0, 1.0);
+        crossed.points.swap(2, 3);
+        row.apply(&Contour::new(&Mode::Add, crossed, 16), 0.0);
+        assert_eq!(row.stack.iter().sum::<f32>(), 4.0);
     }
 
     #[test]
