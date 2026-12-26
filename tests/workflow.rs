@@ -259,6 +259,14 @@ fn native_mcp_stdio_roundtrip() {
     let denied = read();
     assert_eq!(denied["result"]["isError"], true);
     assert!(denied.to_string().contains("outside MCP root"));
+    send(request(
+        14,
+        "export",
+        json!({"project":"3.roto","channel":"main","output":"edited.mask"}),
+    ));
+    assert_eq!(read()["result"]["structuredContent"]["gmask"]["splines"], 1);
+    let setup = fs::read_to_string(dir.path().join("edited.mask")).unwrap();
+    assert!(setup.starts_with("Module Mask\n") && setup.contains("Node GMask\n"));
     drop(input);
     assert!(child.wait().unwrap().success());
 }

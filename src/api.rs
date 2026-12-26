@@ -324,7 +324,10 @@ impl Run for Render {
 #[serde(deny_unknown_fields)]
 pub struct Export {
     project: PathBuf,
-    /// New .nk (Nuke) or .py (Flame Batch builder) file.
+    /// Optional named vector split for .mask output.
+    #[arg(long)]
+    channel: Option<String>,
+    /// New .nk (Nuke), .mask (GMask Tracer) or .py (Flame Batch builder).
     #[arg(long)]
     output: PathBuf,
     #[arg(long, default_value_t = 1)]
@@ -340,7 +343,20 @@ impl Run for Export {
         let out = resolve(&self.output)?;
         ensure!(!out.exists(), "choose a new output path");
         fs::create_dir_all(out.parent().context("missing parent")?)?;
-        match out.extension().and_then(|s| s.to_str()) {
+        let ext = out.extension().and_then(|s| s.to_str());
+        ensure!(
+            self.channel.is_none() || ext == Some("mask"),
+            "--channel is for .mask exports"
+        );
+        match ext {
+            Some("mask") => {
+                ensure!(
+                    self.samples == 1,
+                    "configure GMask Tracer motion blur in Flame"
+                );
+                let report = crate::gmask::export(&p, &out, self.channel.as_deref())?;
+                return Ok(json!({"revision":p.revision,"output":out,"gmask":report}));
+            }
             Some("nk") => {
                 ensure!(
                     self.samples == 1,
@@ -348,8 +364,11 @@ impl Run for Export {
                 );
                 hosts::nuke(&p, &out)?
             }
-            Some("py") => hosts::flame(&p, &out, self.samples, self.shutter)?,
-            _ => bail!("output must end in .nk or .py"),
+            Some("py") => {
+                let report = hosts::flame(&p, &out, self.samples, self.shutter)?;
+                return Ok(json!({"revision":p.revision,"output":out,"flame":report}));
+            }
+            _ => bail!("output must end in .nk, .mask or .py"),
         }
         Ok(json!({"revision":p.revision,"output":out}))
     }

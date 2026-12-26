@@ -9,6 +9,24 @@ def build_batch():
         raise FileExistsError(setup)
 
     directory = script.parent / FOLDER
+    masks = []
+    for stem in MASKS:
+        path = directory / f"{stem}.mask"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        with path.open("rb") as stream:
+            if stream.readline(64).strip() != b"Module Mask":
+                raise ValueError(f"Invalid GMask Tracer setup: {path}")
+        masks.append(path)
+    if masks:
+        tracer_type = next(
+            (name for name in flame.batch.node_types
+             if name.replace(" ", "").casefold() == "gmasktracer"),
+            None,
+        )
+        if not tracer_type:
+            raise RuntimeError("GMask Tracer is unavailable in this Flame installation")
+
     paths = []
     for name in NAMES:
         for i in range(1, COUNT + 1):
@@ -30,7 +48,19 @@ def build_batch():
     for path in paths:
         if not flame.batch.import_clip(path, "Mattes"):
             raise RuntimeError(f"Import failed: {path}")
+    # The editable branches are independent of their rendered references.
+    # Flame 2026.1 and later can generate a matte without a Front connection.
+    for path in masks:
+        tracer = flame.batch.create_node(tracer_type)
+        if not tracer or not tracer.load_node_setup(str(path)):
+            raise RuntimeError(
+                f"Could not load GMask Tracer setup {path}. "
+                f"Reference clips remain in {group}. Batch was not saved."
+            )
+        tracer.name = f"RIF_{path.stem}"
     flame.batch.organize()
+    if setup.exists() or setup.is_symlink():
+        raise FileExistsError(setup)
     if not flame.batch.save_setup(str(setup)):
         raise RuntimeError(f"Could not save {setup}")
     print(f"Saved {setup}. Keep {directory} online.")

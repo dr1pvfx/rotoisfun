@@ -21,6 +21,7 @@ class BatchBuilder(unittest.TestCase):
         self.script.write_text(BUILDER.read_text())
         self.batch = Mock()
         self.batch.name.get_value.return_value = "Roto_ABC123"
+        self.batch.node_types = ["Action", "GMask", "GMask Tracer"]
         desktop = SimpleNamespace(batch_groups=[])
         project = SimpleNamespace(current_workspace=SimpleNamespace(desktop=desktop))
         flame = SimpleNamespace(batch=self.batch, projects=SimpleNamespace(current_project=project))
@@ -29,7 +30,7 @@ class BatchBuilder(unittest.TestCase):
         self.addCleanup(self.module_patch.stop)
         self.config = {
             "FOLDER": "shot_mattes_ABC123", "FIRST": 1001, "COUNT": 2,
-            "NAMES": ["M0_alpha", "M1_fg"],
+            "NAMES": ["M0_alpha", "M1_fg"], "MASKS": [],
         }
         self.folder = self.root / self.config["FOLDER"]
         self.folder.mkdir()
@@ -40,8 +41,15 @@ class BatchBuilder(unittest.TestCase):
     def build(self):
         runpy.run_path(str(self.script), init_globals=self.config)
 
+    def mask(self, stem):
+        self.config["MASKS"].append(stem)
+        path = self.folder / f"{stem}.mask"
+        path.write_text("Module Mask\nProgram Flame\n")
+        return path
+
     def test_setup_creation(self):
         self.build()
+        self.batch.create_node.assert_not_called()
         self.batch.create_batch_group.assert_called_once_with(
             "Roto_ABC123", reels=["Mattes"], start_frame=1001, duration=2
         )
@@ -51,6 +59,48 @@ class BatchBuilder(unittest.TestCase):
                 str(self.folder / f"{name}.[000001-000002].exr"), "Mattes"
             )
         self.batch.save_setup.assert_called_once_with(str(self.root / "shot.batch"))
+
+    def test_editable_masks_load_in_separate_tracers_with_reference_clips(self):
+        paths = [self.mask("M1_fg"), self.mask("M2_hero")]
+        self.config["NAMES"].append("M2_hero")
+        for i in (1, 2):
+            (self.folder / f"M2_hero.{i:06}.exr").write_text("frame")
+        tracers = [Mock(), Mock()]
+        self.batch.create_node.side_effect = tracers
+        self.batch.node_types = ["GMask", "Gmask Tracer"]
+        self.build()
+        self.assertEqual(self.batch.import_clip.call_count, 3)
+        self.assertEqual(self.batch.create_node.call_count, 2)
+        for call, node, path in zip(self.batch.create_node.call_args_list, tracers, paths):
+            self.assertEqual(call.args, ("Gmask Tracer",))
+            node.load_node_setup.assert_called_once_with(str(path))
+            self.assertEqual(node.name, f"RIF_{path.stem}")
+        self.batch.save_setup.assert_called_once_with(str(self.root / "shot.batch"))
+
+    def test_tracer_failure_keeps_references_without_saving_partial_setup(self):
+        self.mask("M1_fg")
+        self.batch.create_node.return_value.load_node_setup.return_value = False
+        with self.assertRaisesRegex(RuntimeError, r"M1_fg\.mask"):
+            self.build()
+        self.assertEqual(self.batch.import_clip.call_count, 2)
+        self.batch.save_setup.assert_not_called()
+
+    def test_missing_or_invalid_mask_stops_before_group_creation(self):
+        path = self.mask("M1_fg")
+        path.write_text("Module Action\n")
+        with self.assertRaises(ValueError):
+            self.build()
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.build()
+        self.batch.create_batch_group.assert_not_called()
+
+    def test_classic_gmask_cannot_replace_tracer(self):
+        self.mask("M1_fg")
+        self.batch.node_types = ["Action", "GMask"]
+        with self.assertRaisesRegex(RuntimeError, "GMask Tracer"):
+            self.build()
+        self.batch.create_batch_group.assert_not_called()
 
     def test_missing_frame_stops_before_group_creation(self):
         (self.folder / "M1_fg.000002.exr").unlink()

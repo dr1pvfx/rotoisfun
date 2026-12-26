@@ -1,6 +1,6 @@
 ---
 name: rotoisfun
-description: Rotoscope a video or image sequence from a brief with the local rotoisfun CLI or MCP service. Use for animated Bézier mattes, tracking, model-assisted masks, holdouts, edge and motion-blur review, split EXRs and Nuke or Flame Batch handoffs.
+description: Rotoscope a video or image sequence from a brief with the local rotoisfun CLI or MCP service. Use for animated Bézier mattes, tracking, model-assisted masks, holdouts, edge and motion-blur review, split EXRs, Nuke scripts, editable Flame GMask Tracer splines and Batch handoffs.
 ---
 
 # Rotoisfun

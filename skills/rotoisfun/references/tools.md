@@ -53,7 +53,10 @@ rotoisfun preview shot.roto --frame 1006 --view overlay --max 0 --samples 8 --ou
 rotoisfun qc shot.roto --channel wheel --samples 8 --shutter 0.5
 rotoisfun render shot.roto --output delivery/v01 --format exr --samples 8 --shutter 0.5
 rotoisfun export shot.roto --output delivery/shot.nk
+rotoisfun export shot.roto --channel wheel --output delivery/wheel.mask
 rotoisfun export shot.roto --output delivery/shot.py --samples 8 --shutter 0.5
 ```
 
-For crisp graphics with no observed motion blur use `--samples 1 --shutter 0`. PNG is straight white RGBA16. EXR is premultiplied white RGBA half with `<channel>.A` split planes unless a single channel was selected. `alpha` is the union. Nuke receives editable curves plus reads for enabled rasters, with approximate feather. Flame receives a Python Batch builder and baked matte clips. Running the builder inside Flame creates a new group and saves a native .batch. Report this as pending until performed and checked. Preserve any adjacent media folders. Do not modify a live host project without authorization.
+For crisp graphics with no observed motion blur use `--samples 1 --shutter 0`. PNG is straight white RGBA16. EXR is premultiplied white RGBA half with `<channel>.A` split planes unless a single channel was selected. `alpha` is the union. Nuke receives editable curves plus reads for enabled rasters, with approximate feather. For Flame, use a separate `.mask` per channel to keep holdouts local. Load it in GMask Tracer. Only enabled vector shapes become splines. Inspect the returned shape count, skipped rasters and warnings. Verify the first and last keyed poses, a deforming in-between, holds and subtractive regions. Blur and tangent interpolation can differ. Rebuild XOR in Flame. Retain the reference EXRs for raster coverage and exact blur.
+
+A `.py` export generates a Python Batch builder, an editable GMask Tracer setup per vector split and rendered matte clips. Running the builder inside Flame creates a new group and saves a native .batch. Report this as pending until performed and checked. Preserve any adjacent media folders. Do not modify a live host project without authorization.

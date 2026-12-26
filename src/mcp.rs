@@ -98,7 +98,7 @@ impl Server {
         call(p).await
     }
     #[tool(
-        description = "Export a .nk graph or .py Flame Batch builder with EXR media. Output must be a new file."
+        description = "Export a .nk graph, editable Flame GMask Tracer .mask (optional channel), or .py Flame Batch builder with Tracers and EXR media. Use a new file."
     )]
     async fn export(&self, Parameters(p): Parameters<Export>) -> CallToolResult {
         call(p).await

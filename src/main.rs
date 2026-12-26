@@ -1,5 +1,6 @@
 mod api;
 mod edit;
+mod gmask;
 mod guided;
 mod helpers;
 mod hosts;
@@ -73,7 +74,7 @@ enum Action {
     Guide(Guide),
     /// Render RGBA PNG or split-channel EXR sequences.
     Render(Render),
-    /// Generate a Nuke .nk or a Flame Batch .py builder.
+    /// Write a Nuke .nk, Flame GMask Tracer .mask or Flame Batch .py.
     Export(Export),
     /// Scan a range for bad plates or suspicious area changes.
     Qc(Qc),
