@@ -69,3 +69,18 @@ Use a reference aligned to the same plate and time base. Rotating or resizing on
 ## 4. Correct and verify
 
 Fix the smallest confirmed fault and rerun the same checks. A fringe with sound alpha may need [RGB edge decontamination](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/matte-effects.html). These previews composite the original plate colors. Review the rendered files over the intended background and [play the whole range at normal speed](https://borisfx.com/documentation/silhouette-2027.0/Silhouette-2027/Tutorials-Tracker.html). Export with `render --format png-splits` for separate 16-bit grayscale folders, or `--format exr` for named half-float planes. With `--check-temporal`, both formats withhold the output directory on temporal warnings. Spatial and comparison metrics require a separate judgment. Record the revision, checked range, channels, intentional exceptions and unresolved frames.
+
+## Test the requested subject
+
+MCP `matte_check` accepts `anchors`. The CLI accepts `--anchors points.json` with the array alone. A planned solve accepts the same array in `settings.anchors`. These checks are independent of edge and motion scores.
+
+```json
+{"project":"candidate.roto","compact":true,"anchors":[
+  {"frame":1001,"x":90,"y":110,"radius":2,"min":0.95,"max":1},
+  {"frame":1001,"x":102,"y":135,"min":0,"max":0.05}
+]}
+```
+
+Coordinates refer to full plate pixels even with cropped inference. Test the mean in an inclusive square of radius 0–64, entirely inside the plate. The default radius of zero tests one pixel. Use a single pixel for thin wires. Set bounds for soft coverage only where justified. At most 512 tests can be submitted. With `all:true` the anchors apply to the union. Specify one channel to test a split. The result gives `anchors.checked`, `failed` and `samples` with the original index, expected bounds, mean and pass state. A failed solve check adds `anchor_mismatch`. It leaves the candidate available for diagnosis.
+
+Test held-out features as well as model prompts. Check known empty bars, visible background through spokes and the nearest unwanted instance. A passing point cannot establish boundary accuracy. A one- or two-frame solve reports `temporal_range:false`. Longer jobs can still lack valid motion windows after cuts, absences or insufficient tracking support.

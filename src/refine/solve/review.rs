@@ -2,6 +2,7 @@ use super::*;
 pub(in crate::refine) struct Review {
     pub(super) profile: Profile,
     pub(in crate::refine) repair: bool,
+    pub(super) anchors: Vec<crate::matte_check::Anchor>,
     pub(super) tiles: Vec<[i32; 3]>,
     pub(super) target: String,
     pub(super) guide_only: bool,
@@ -119,7 +120,7 @@ impl Review {
         )?;
         self.stage("checking matte topology");
         let check = serde_json::from_value::<crate::matte_check::Check>(json!({
-            "project":delivery,"first":job.first,"last":job.last,"compact":true,"shutter":0
+            "project":delivery,"first":job.first,"last":job.last,"anchors":self.anchors,"compact":true,"shutter":0
         }))?
         .run()?;
         fs::write(
@@ -127,6 +128,9 @@ impl Review {
             serde_json::to_vec_pretty(&check)?,
         )?;
         let mut warnings = vec![];
+        if check["anchors"]["failed"].as_u64().unwrap_or(0) > 0 {
+            warnings.push("anchor_mismatch");
+        }
         if original["selection"]["unexpected_empty"] != 0 {
             warnings.push("selection_dropout");
         }
@@ -146,7 +150,8 @@ impl Review {
         if raw != 0 {
             warnings.push("raw_temporal_flags");
         }
-        if motion["checked_windows"].as_u64().unwrap_or(0) == 0 {
+        let temporal_range = job.last - job.first >= 2;
+        if temporal_range && motion["checked_windows"].as_u64().unwrap_or(0) == 0 {
             warnings.push("no_motion_windows");
         }
         for key in ["suspect_jitter", "uncertain", "pulse_frames"] {
@@ -164,7 +169,7 @@ impl Review {
         if summary["endpoint_changes"].as_u64().unwrap_or(0) > 0 {
             warnings.push("endpoint_changes");
         }
-        if summary["matched_pixels"].as_u64().unwrap_or(0) == 0 {
+        if temporal_range && summary["matched_pixels"].as_u64().unwrap_or(0) == 0 {
             warnings.push("no_matched_samples");
         }
         let probes=audit["tiles"].as_array().into_iter().flatten().map(|event| {
@@ -202,7 +207,7 @@ impl Review {
             "before":output.join("before.roto"),"repair":trial,
             "motion":motion,"temporal_flags":raw,"warnings":warnings,
             "evidence":summary,"probes":probes,"tile_report":output.join("evidence.json"),"review_centers":centers,
-            "matte_check":check["channels"]["alpha"],"matte_report":output.join("matte-check.json"),
+            "anchors":check["anchors"],"temporal_range":temporal_range,"matte_check":check["channels"]["alpha"],"matte_report":output.join("matte-check.json"),
             "next":"Inspect the candidate, including uncertain events and low support, on black and white. Use review_gif with before as reference. Render the returned range with verify=true after review."}),
         )
     }

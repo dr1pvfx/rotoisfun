@@ -120,7 +120,16 @@ pub fn save(path: &Path, p: &mut Project, create: bool) -> Result<()> {
 }
 pub fn summary(p: &Project) -> Value {
     let shapes:Vec<_>=p.shapes.iter().map(|s|json!({"id":s.id,"channel":s.channel,"mode":s.mode,"enabled":s.enabled,"points":s.keys.first_key_value().unwrap().1.points.len(),"keys":s.keys.len(),"start":s.start,"end":s.end})).collect();
-    json!({"revision":p.revision,"width":p.width,"height":p.height,"first":p.first,"last":p.last,"fps":p.fps,"source":p.source,"brief":p.brief,"channels":p.channels(),"rasters":p.rasters,"shapes":shapes})
+    let mut info = json!({"revision":p.revision,"width":p.width,"height":p.height,"first":p.first,"last":p.last,"fps":p.fps,"source":p.source,"brief":p.brief,"channels":p.channels(),"rasters":p.rasters,"shapes":shapes});
+    if p.source
+        .as_deref()
+        .is_some_and(|s| s.to_ascii_lowercase().ends_with(".exr"))
+    {
+        info["color_warning"] = json!(
+            "Direct EXR plate reads are unmanaged. Use ocio inspect and prepare before RGB previews, inference or tracking. See guide color."
+        );
+    }
+    info
 }
 pub fn root() -> Option<&'static Path> {
     ROOT.get().map(PathBuf::as_path)

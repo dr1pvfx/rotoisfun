@@ -9,7 +9,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use exr::prelude::{AnyChannel, AnyChannels, Encoding, FlatSamples, Image, WritableImage, f16};
+use exr::prelude::{
+    AnyChannel, AnyChannels, Encoding, FlatSamples, Image, ReadChannels, ReadLayers, Vec2,
+    WritableImage, f16, read,
+};
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use rayon::prelude::*;
 
@@ -23,6 +26,20 @@ pub struct Frame {
     pub channels: BTreeMap<String, Vec<f32>>,
     width: u32,
     height: u32,
+}
+
+#[derive(Copy, Clone)]
+pub struct ExrLayout {
+    pub origin: [i32; 2],
+    pub pixel_aspect: f32,
+}
+impl Default for ExrLayout {
+    fn default() -> Self {
+        Self {
+            origin: [0, 0],
+            pixel_aspect: 1.,
+        }
+    }
 }
 
 impl Frame {
@@ -64,37 +81,130 @@ impl Frame {
     pub fn gray_png(&self, path: &Path, channel: &str) -> Result<()> {
         gray_png(path, self.width, self.height, self.plane(channel)?)
     }
-    /// One flat part containing premultiplied white RGBA and named alpha planes.
-    pub fn exr(&self, path: &Path) -> Result<()> {
-        self.write_exr(path, &self.alpha, true)
-    }
-
     pub fn exr_channel(&self, path: &Path, channel: &str) -> Result<()> {
-        self.write_exr(path, self.plane(channel)?, false)
+        self.export_exr(path, Some(channel), false, false, Default::default())
     }
 
-    fn write_exr(&self, path: &Path, alpha: &[f32], split: bool) -> Result<()> {
-        let half = |values: &[f32]| {
-            FlatSamples::F16(values.par_iter().map(|&v| f16::from_f32(v)).collect())
+    /// One flat part. Premultiplied white and all named alpha planes are
+    /// coverage data, independent of the plate's color space and view.
+    pub fn export_exr(
+        &self,
+        path: &Path,
+        channel: Option<&str>,
+        full_float: bool,
+        verify: bool,
+        layout: ExrLayout,
+    ) -> Result<()> {
+        let alpha = self.plane(channel.unwrap_or("alpha"))?;
+        let samples = |values: &[f32]| {
+            if full_float {
+                FlatSamples::F32(values.to_vec())
+            } else {
+                FlatSamples::F16(values.par_iter().map(|&v| f16::from_f32(v)).collect())
+            }
         };
-        let matte = half(alpha);
+        let matte = samples(alpha);
         let mut channels = exr::prelude::SmallVec::new();
         for name in ["R", "G", "B"] {
             channels.push(AnyChannel::new(name, matte.clone()));
         }
         channels.push(AnyChannel::new("A", matte));
-        if split {
+        if channel.is_none() {
             for (name, plane) in &self.channels {
-                channels.push(AnyChannel::new(format!("{name}.A").as_str(), half(plane)));
+                channels.push(AnyChannel::new(
+                    format!("{name}.A").as_str(),
+                    samples(plane),
+                ));
             }
         }
-        Image::from_encoded_channels(
+        let mut image = Image::from_encoded_channels(
             (self.width as usize, self.height as usize),
             Encoding::SMALL_LOSSLESS,
             AnyChannels::sort(channels),
-        )
-        .write()
-        .to_file(path)?;
+        );
+        let position = Vec2(layout.origin[0], layout.origin[1]);
+        image.attributes.display_window.position = position;
+        image.attributes.pixel_aspect = layout.pixel_aspect;
+        image.layer_data.attributes.layer_position = position;
+        image.write().to_file(path)?;
+        if verify {
+            self.verify_exr(path, channel, full_float, layout)
+                .with_context(|| format!("verifying {}", path.display()))?;
+        }
+        Ok(())
+    }
+
+    fn verify_exr(
+        &self,
+        path: &Path,
+        channel: Option<&str>,
+        full_float: bool,
+        layout: ExrLayout,
+    ) -> Result<()> {
+        let image = read()
+            .no_deep_data()
+            .largest_resolution_level()
+            .all_channels()
+            .all_layers()
+            .all_attributes()
+            .pedantic()
+            .from_file(path)?;
+        ensure!(image.layer_data.len() == 1, "expected one flat EXR part");
+        let layer = &image.layer_data[0];
+        let size = Vec2(self.width as usize, self.height as usize);
+        let window = image.attributes.display_window;
+        ensure!(
+            window.position == Vec2(layout.origin[0], layout.origin[1])
+                && image.attributes.pixel_aspect == layout.pixel_aspect
+                && window.size == size
+                && layer.attributes.layer_position == window.position
+                && layer.size == size,
+            "EXR display or data window differs from render"
+        );
+        let rgba = self.plane(channel.unwrap_or("alpha"))?;
+        let mut expected = BTreeMap::new();
+        for name in ["R", "G", "B", "A"] {
+            expected.insert(name.to_owned(), rgba);
+        }
+        if channel.is_none() {
+            for (name, plane) in &self.channels {
+                expected.insert(format!("{name}.A"), plane.as_slice());
+            }
+        }
+        for saved in &layer.channel_data.list {
+            let name = saved.name.to_string();
+            let plane = expected
+                .remove(&name)
+                .with_context(|| format!("unexpected EXR channel {name}"))?;
+            ensure!(
+                saved.sampling == Vec2(1, 1) && saved.sample_data.len() == plane.len(),
+                "wrong EXR sampling for {name}"
+            );
+            let mismatch = match &saved.sample_data {
+                FlatSamples::F32(data) if full_float => data
+                    .par_iter()
+                    .zip(plane)
+                    .position_first(|(&v, &a)| !v.is_finite() || v.to_bits() != a.to_bits()),
+                FlatSamples::F16(data) if !full_float => {
+                    data.par_iter().zip(plane).position_first(|(&v, &a)| {
+                        !v.is_finite() || v.to_bits() != f16::from_f32(a).to_bits()
+                    })
+                }
+                _ => anyhow::bail!("wrong EXR sample type for {name}"),
+            };
+            if let Some(i) = mismatch {
+                anyhow::bail!(
+                    "saved EXR channel {name} differs from render at ({}, {})",
+                    i % size.0,
+                    i / size.0
+                );
+            }
+        }
+        ensure!(
+            expected.is_empty(),
+            "missing EXR channels {:?}",
+            expected.keys()
+        );
         Ok(())
     }
 }
@@ -761,6 +871,46 @@ mod tests {
     }
 
     #[test]
+    fn exr_verification_catches_bad_splits_hidden_by_union() -> Result<()> {
+        let project = project(vec![
+            shape("opaque", "body", Mode::Add, rect(0.0, 0.0, 16.0, 8.0)),
+            shape("strand", "hair", Mode::Add, rect(0.33333, 0.0, 5.0, 8.0)),
+        ]);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("frame.exr");
+        for full_float in [false, true] {
+            let mut frame = render(&project, 1.0, 1, 0.0)?;
+            frame.export_exr(&path, None, full_float, true, Default::default())?;
+            assert!(
+                frame
+                    .verify_exr(&path, None, !full_float, Default::default())
+                    .is_err()
+            );
+            assert!(
+                frame
+                    .verify_exr(&path, Some("body"), full_float, Default::default())
+                    .is_err()
+            );
+            assert_eq!(frame.alpha[31], 1.0);
+            frame.channels.get_mut("hair").unwrap()[31] = 0.75;
+            let error = frame
+                .verify_exr(&path, None, full_float, Default::default())
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("hair.A differs from render at (15, 1)")
+            );
+            frame.height += 1;
+            let error = frame
+                .verify_exr(&path, None, full_float, Default::default())
+                .unwrap_err();
+            assert!(error.to_string().contains("window differs"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn roundtrip_straight_rgba16_and_premultiplied_multichannel_exr() -> Result<()> {
         let p = project(vec![
             shape("a", "hair", Mode::Add, rect(0.5, 0.0, 4.0, 8.0)),
@@ -774,7 +924,7 @@ mod tests {
         let image = image::open(png)?.into_rgba16();
         assert_eq!(image.get_pixel(0, 0).0, [65535, 65535, 65535, 32768]);
         assert_eq!(image.get_pixel(6, 0).0[3], 0);
-        frame.exr(&exr)?;
+        frame.export_exr(&exr, None, false, true, Default::default())?;
         let channels = read_first_flat_layer_from_file(&exr)?
             .layer_data
             .channel_data

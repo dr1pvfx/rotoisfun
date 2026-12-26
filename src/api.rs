@@ -257,10 +257,21 @@ pub struct Render {
     /// New directory for matte.NNNN.png or matte.NNNN.exr.
     #[arg(long)]
     output: PathBuf,
-    /// png (16-bit RGBA), png-splits (16-bit grayscale folders), or exr (half RGBA plus named *.A planes).
+    /// png (16-bit RGBA), png-splits (16-bit grayscale folders), or exr (RGBA plus named *.A planes).
     #[arg(long, default_value = "png")]
     #[serde(default = "png")]
     format: String,
+    /// Write 32-bit float EXR samples instead of half precision. Coverage stays linear.
+    #[arg(long)]
+    #[serde(default)]
+    exr_float: bool,
+    /// Full-canvas EXR display and data origin [x,y] from ocio prepare.
+    #[arg(long, num_args = 2, allow_negative_numbers = true)]
+    #[serde(default)]
+    exr_origin: Vec<i32>,
+    /// EXR pixel aspect ratio. Coordinates remain in stored pixels.
+    #[arg(long)]
+    pixel_aspect: Option<f32>,
     /// Select a single channel, otherwise PNG is union and EXR includes all.
     #[arg(long)]
     channel: Option<String>,
@@ -280,7 +291,7 @@ pub struct Render {
     #[arg(long)]
     #[serde(default)]
     check_temporal: bool,
-    /// Decode every written PNG16 and check the delivered alpha against rendered coverage.
+    /// Decode each PNG16 alpha or every EXR plane and compare with rendered coverage.
     #[arg(long)]
     #[serde(default)]
     verify: bool,
@@ -300,8 +311,26 @@ impl Run for Render {
         );
         let out = resolve(&self.output)?;
         ensure!(
-            !self.verify || self.format != "exr",
-            "verify supports png and png-splits"
+            !self.exr_float || self.format == "exr",
+            "exr_float requires exr format"
+        );
+        ensure!(
+            self.format == "exr" || (self.exr_origin.is_empty() && self.pixel_aspect.is_none()),
+            "exr_origin and pixel_aspect require exr format"
+        );
+        let layout = render::ExrLayout {
+            origin: match self.exr_origin.as_slice() {
+                [] => [0, 0],
+                [x, y] if x.unsigned_abs() <= 100_000_000 && y.unsigned_abs() <= 100_000_000 => {
+                    [*x, *y]
+                }
+                _ => bail!("expected EXR origin [x,y] within 100 million pixels"),
+            },
+            pixel_aspect: self.pixel_aspect.unwrap_or(1.),
+        };
+        ensure!(
+            (1e-6..=1e6).contains(&layout.pixel_aspect),
+            "invalid EXR pixel aspect"
         );
         if let Some(reason) = &self.review_reason {
             ensure!(
@@ -367,8 +396,9 @@ impl Run for Render {
             }
             let dest = temp.path().join(format!("matte.{f:04}.{}", self.format));
             match (self.format.as_str(), &self.channel) {
-                ("exr", None) => frame.exr(&dest),
-                ("exr", Some(c)) => frame.exr_channel(&dest, c),
+                ("exr", c) => {
+                    frame.export_exr(&dest, c.as_deref(), self.exr_float, self.verify, layout)
+                }
                 _ => {
                     let c = self.channel.as_deref().unwrap_or("alpha");
                     frame.png(&dest, c)?;
@@ -434,7 +464,7 @@ impl Run for Render {
         fs::rename(temp.path(), &out)?;
         let elapsed = start.elapsed().as_secs_f64();
         Ok(
-            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"verified_files":verified_files,"seconds":elapsed,"temporally_checked":checked,"split_folders":folders,"frames_per_second":(last-first+1) as f64/elapsed}),
+            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"verified_files":verified_files,"format":self.format,"exr":(self.format=="exr").then(||json!({"origin":layout.origin,"pixel_aspect":layout.pixel_aspect,"float":self.exr_float})),"seconds":elapsed,"temporally_checked":checked,"split_folders":folders,"frames_per_second":(last-first+1) as f64/elapsed}),
         )
     }
 }
@@ -613,13 +643,14 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools
+    /// workflow, color, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools
     section: Option<String>,
 }
 impl Run for Guide {
     fn run(self) -> Result<Value> {
         let section = self.section.as_deref().unwrap_or("workflow");
         let text = match section {
+            "color" => include_str!("../docs/color.md"),
             "workflow" => include_str!("../skills/rotoisfun/SKILL.md"),
             "shot-planning" => include_str!("../skills/rotoisfun/references/shot-planning.md"),
             "practice" => include_str!("../skills/rotoisfun/references/roto-practice.md"),
@@ -633,7 +664,7 @@ impl Run for Guide {
             "surface" => include_str!("../docs/surface.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
             _ => bail!(
-                "choose workflow, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools"
+                "choose workflow, color, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools"
             ),
         };
         Ok(json!({"section":section,"markdown":text}))

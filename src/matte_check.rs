@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use clap::Args;
 use rayon::prelude::*;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
@@ -21,6 +21,63 @@ fn half() -> f64 {
     0.5
 }
 
+/// A known point on the requested target or a holdout, in full plate pixels.
+/// Bounds apply to the mean of an optional square neighborhood.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    frame: i32,
+    x: u32,
+    y: u32,
+    min: f32,
+    max: f32,
+    #[serde(default)]
+    radius: u32,
+}
+
+pub fn validate_anchors(items: &[Anchor], p: &Project, first: i32, last: i32) -> Result<()> {
+    ensure!(items.len() <= 512, "at most 512 anchors");
+    for (i, a) in items.iter().enumerate() {
+        ensure!(
+            (first..=last).contains(&a.frame)
+                && a.radius <= 64
+                && a.x >= a.radius
+                && a.y >= a.radius
+                && a.x < p.width.saturating_sub(a.radius)
+                && a.y < p.height.saturating_sub(a.radius)
+                && 0. <= a.min
+                && a.min <= a.max
+                && a.max <= 1.,
+            "anchor {i} must be in range with its entire patch inside the plate, radius 0..64 and 0 <= min <= max <= 1"
+        );
+    }
+    Ok(())
+}
+
+impl Anchor {
+    fn check(&self, index: usize, plane: &[f32], w: usize) -> Value {
+        let r = self.radius;
+        let mut sum = 0.;
+        let left = (self.x - r) as usize;
+        let side = (2 * r + 1) as usize;
+        for y in self.y - r..=self.y + r {
+            let start = y as usize * w + left;
+            sum += plane[start..start + side]
+                .iter()
+                .copied()
+                .map(f64::from)
+                .sum::<f64>();
+        }
+        let mean = (sum / (side * side) as f64) as f32;
+        json!({"index":index, "expected":self,"mean":mean,"passed":(self.min..=self.max).contains(&mean)})
+    }
+}
+// clap must treat a single file as one list, not as repeated anchor flags.
+type AnchorList = Vec<Anchor>;
+fn anchor_file(path: &str) -> Result<Vec<Anchor>> {
+    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+}
+
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
@@ -28,6 +85,10 @@ pub struct Check {
     /// Single split to inspect. Default is combined alpha.
     #[arg(long)]
     channel: Option<String>,
+    /// Expected coverage at known points. CLI takes a JSON array file. Checks the requested channel, or union with all.
+    #[arg(long, value_parser=anchor_file, value_name="FILE")]
+    #[serde(default)]
+    anchors: Option<AnchorList>,
     /// Scan alpha and all named splits together.
     #[arg(long)]
     #[serde(default)]
@@ -246,6 +307,14 @@ impl Run for Check {
         if let Some(b) = &reference {
             compatible(&p, b, first, last)?;
         }
+        let anchors = self.anchors.as_deref().unwrap_or_default();
+        validate_anchors(anchors, &p, first, last)?;
+        let mut by_frame = BTreeMap::<i32, Vec<_>>::new();
+        for (i, a) in anchors.iter().enumerate() {
+            by_frame.entry(a.frame).or_default().push((i, a));
+        }
+        let mut points = vec![];
+        let anchor_channel = self.channel.as_deref().unwrap_or("alpha").to_owned();
         let names = if self.all {
             let mut channels = p.channels();
             channels.push("alpha".to_string());
@@ -272,6 +341,10 @@ impl Run for Check {
         for f in first..=last {
             let plate = self.plate_edges.then(|| media::plate(&p, f)).transpose()?;
             let a = render::render(&p, f as f64, self.samples, self.shutter)?;
+            if let Some(items) = by_frame.get(&f) {
+                let plane = a.plane(&anchor_channel)?;
+                points.extend(items.iter().map(|(i, a)| a.check(*i, plane, w)));
+            }
             let b = reference
                 .as_ref()
                 .map(|p| render::render(p, f as f64, self.samples, self.shutter))
@@ -325,6 +398,7 @@ impl Run for Check {
                     Ok(())
                 })?;
         }
+        let failed = points.iter().filter(|v| v["passed"] != true).count();
         let reports: BTreeMap<_, _> = channels
             .into_iter()
             .map(|(name, ch)| (name, ch.finish(self.compact)))
@@ -333,6 +407,7 @@ impl Run for Check {
             json!({"revision":p.revision,"first":first,"last":last,"frames":frames,"small_pixels":self.small_pixels,
             "samples":self.samples,"shutter":self.shutter,"plate_edges":self.plate_edges,"compact":self.compact,
             "compare":self.compare,"parts":self.parts,"reference_revision":reference.map(|r|r.revision),
+            "anchors":{"channel":anchor_channel,"checked":points.len(),"failed":failed,"samples":points},
             "channels":reports,"elapsed_ms":start.elapsed().as_millis()}),
         )
     }

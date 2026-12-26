@@ -67,7 +67,7 @@ impl Helper {
             ensure!(
                 !matches!(
                     self.helper.as_str(),
-                    "sam2" | "sam3" | "corridorkey2" | "guided" | "chroma" | "rvm"
+                    "sam2" | "sam3" | "corridorkey2" | "guided" | "chroma" | "sample_key" | "rvm"
                 ),
                 "expected a trimap refiner, not a selector helper"
             );

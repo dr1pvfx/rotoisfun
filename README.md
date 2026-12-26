@@ -9,7 +9,10 @@ offline tools, a local model, my ComfyUI server, or a hosted matte API.
 For tracked selections offer SAM 2.1 or SAM 3. For fine edges, show me how
 to inspect a trimap and test native refinement, ViTMatte or MEMatte.
 For whole-person hair, offer SAM 2.1, ViTMatte and recurrent RVM together.
-Test a planned solve, motion evidence, a before/after GIF and verified PNGs.
+For EXR or ACES, set up OpenImageIO and OpenColorIO, inspect the config
+and check a managed proxy against my show view. Keep alpha linear.
+Test a planned solve, coverage anchors, motion evidence, a comparison GIF
+and verified PNG and EXR outputs.
 Offer GNM or MediaPipe if I need a face solve.
 Configure my choice and connect stdio MCP to that shots folder. Preserve
 my other client settings and keep credentials in my environment.
@@ -126,7 +129,15 @@ After `assess`, visual review and `plan` with `output:"plan.json"`, send this ex
 }
 ```
 
-For long jobs call `submit_solve` with the same arguments, then poll `solve_status` on that server. The [artist skill](skills/rotoisfun/SKILL.md) explains when to use a spline, keyer or sky selection instead. `solve` carries cuts and absences into the bake. It returns an editable project, stage mattes, a review candidate and evidence for the agent to inspect. Use `review_gif` to show the changes and `render` with `verify:true` to read back every PNG16 alpha.
+For long jobs call `submit_solve` with the same arguments, then poll `solve_status` on that server. The [artist skill](skills/rotoisfun/SKILL.md) explains when to use a spline, keyer or sky selection instead. `solve` carries cuts and absences into the bake. It returns an editable project, stage mattes, a review candidate and evidence for the agent to inspect. Use `review_gif` to show the changes and `render` with `verify:true` to read back every PNG16 alpha or every EXR plane.
+
+## What 100 files taught us
+
+A group portrait passed a foreground check while missing several people. A propeller selection included the engine behind it. The fixes were different. For the portrait, seven separate selections went through a shared edge pass. For the propeller, three blade shapes and a hub gave direct control over the gaps.
+
+[Read the 100 case notes](docs/field-study.md) · [Choose a tool by material](skills/rotoisfun/references/shot-planning.md#choosing-a-method-after-the-100-file-study) · [Check expected coverage](docs/matte-qc.md#test-the-requested-subject)
+
+The study used 99 photos and a 337-frame wildlife clip from the historical Pexels CC0 collection on Wikimedia Commons. A separate local check used six short film and TV excerpts. Source media, generated projects and film details stay out of this repository. The checks measure coverage at selected points, stability and file integrity. They cannot establish accuracy at every edge.
 
 ## Plan the shot
 
@@ -139,6 +150,8 @@ Three edges can need three different treatments on the same frame. The [artist s
 | Painted panel or badge | Sparse Béziers and a motion probe on seams or trim | Moving reflections, perspective turns and changing silhouettes |
 | Window | Track the rim and split the aperture from reflections | Transmission and the view through the glass |
 | Curls against a natural background | Subject selector, soft detail matte and a trimap | Flyaways, collar gaps and moving strands |
+| Fur, feathers or fine structures | Separate the body and use a narrow trimap for the detail. Compare a local two-point key. | Mane edges, leg gaps, wire intersections and the background visible through them |
+| Smoke, spray, light or shadow | Fit a density or light pass locally. Use clean plates and AOVs when available. | Contact, penumbra, double exposure and additive versus occluding elements |
 | Natural sky | Follow the skyline and constrain a sky-white selection | Holes through branches, wires, clouds and blue props |
 | Confirmed green or blue screen | [CorridorKey 2](docs/corridorkey.md) if registered, native chroma for a rough key | Matching wardrobe, spill, hair and blur |
 | A blink or a brief occlusion | Hand-key partial visibility, end the shape at full closure and restart on reveal | No invented coverage during the gap |
@@ -343,7 +356,15 @@ rotoisfun assess-page review-v1 --page 1
 rotoisfun preview shot.roto --view plate --frame 1001 --output start.png
 ```
 
-For a numbered sequence use `--source 'plate.####.exr' --first 1001 --last 1080 --fps 24`. The plate can also be a still. JPEG, PNG, TIFF, WebP, BMP and RGB(A) EXR have native readers. Movie frame zero maps to the project's first frame. Review images and the built-in tracker use 8-bit RGB. Make a display-ready proxy at identical dimensions for log or HDR review when needed.
+Movie frame zero maps to the project’s first frame. Native readers handle JPEG, PNG, TIFF, WebP, BMP and unmanaged RGB(A) EXR. For an already prepared sequence use `--source 'views/v01/plate.####.png' --first 1001 --last 1080 --fps 24`.
+
+### EXR sequences and ACES
+
+For scene-linear or log image sequences, run MCP `ocio` with `action:"inspect"` **before init**. Confirm the show config, encoding, part, channels and viewing transform. Use `action:"prepare"` to process the complete numbered range through OpenImageIO and OpenColorIO. Reuse its `init` fields plus FPS to link the RGB16 proxy. Inspect clipping counts and preserve the original EXRs. Tracking and previews still consume RGB8.
+
+Pass the returned `render` fields into EXR delivery to preserve display origin and pixel aspect. The output has full-canvas linear coverage and named split planes. `--exr-float` selects 32-bit samples. `--verify` decodes every plane at the requested precision. The [color guide](docs/color.md) includes setup, CLI and MCP examples, associated alpha, moving data windows and the ACES 1.3, 2.0 and 2.1 smoke tests.
+
+### Review and track
 
 Open all review sheets and prepare [visual labels](skills/rotoisfun/references/tools.md#assess-and-plan) for the actual range. Run `rotoisfun plan shot.roto --assessment review-v1 --labels labels.json --output review-v1/plan.json`.
 
@@ -435,6 +456,7 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 
 | Helper | Use | Setup and weights |
 | --- | --- | --- |
+| `sample_key` | Fixed two-color RGB projection for localized fine edges, light and density | Built in |
 | `chroma` | Rough green or blue dominance key | Built in |
 | `guided` | Refine a matte against plate luminance | Built in |
 | `sam3` | Track text matches or selected instance IDs | [Setup](docs/sam.md) · [SAM 3 weights](https://huggingface.co/facebook/sam3/tree/main) |

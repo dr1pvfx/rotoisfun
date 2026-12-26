@@ -17,9 +17,11 @@ mod media;
 mod model;
 mod motion;
 mod motion_qc;
+mod ocio;
 mod refine;
 mod render;
 mod review_gif;
+mod sample_key;
 mod store;
 mod surface;
 mod temporal;
@@ -48,6 +50,12 @@ struct Cli {
     /// Register a trusted local geometry solver as NAME=EXECUTABLE.
     #[arg(long = "surface-solver", global = true)]
     surface_solvers: Vec<String>,
+    /// Trusted local Python with OpenImageIO, numpy and PyOpenColorIO for ocio.
+    #[arg(long, global = true)]
+    ocio_python: Option<PathBuf>,
+    /// Trusted show config including its LUTs. Select with config show.
+    #[arg(long, global = true)]
+    ocio_config: Option<PathBuf>,
     /// Upper bound for the shared CPU pool (defaults to available parallelism).
     #[arg(long, global = true)]
     threads: Option<usize>,
@@ -56,6 +64,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Inspect color spaces or prepare a color-managed still or sequence.
+    Ocio(Box<ocio::Ocio>),
     /// Create a new .roto shot.
     Init(Init),
     /// Read the inventory or fetch one shape.
@@ -169,6 +179,7 @@ enum Action {
     },
 }
 fn execute(cli: Cli) -> Result<Option<Value>> {
+    ocio::register(cli.ocio_python, cli.ocio_config)?;
     helpers::register(cli.helpers, cli.backends)?;
     surface::register(cli.surface_solvers)?;
     if let Some(threads) = cli.threads {
@@ -178,6 +189,7 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             .build_global()?;
     }
     let v = match cli.command {
+        Action::Ocio(p) => p.run()?,
         Action::Init(p) => p.run()?,
         Action::Inspect(p) => p.run()?,
         Action::Assess(p) => p.run()?,

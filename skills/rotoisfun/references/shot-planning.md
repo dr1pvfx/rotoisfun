@@ -5,7 +5,7 @@ Decide **what white means** for each requested matte. A car outline for a grade 
 ## Read every frame before solving
 
 1. Start with a full-frame `assess`. Open every `assess_page` in order, including handles. Check the join between pages. Use full-size `preview` crops on small or ambiguous targets, fastest edges and both sides of each change. A missing frame is a coverage gap. Record what you could actually see.
-2. Classify **each target on each frame**. Separate subject (`rigid`, `deforming`, `hair`, `glass`, `sky`, `absent`, `uncertain`) from backing (`none`, `green`, `blue`, `uncertain`). Look behind the actual edge. Blue sky, green paint and foliage can all resemble a screen in color statistics. Look for stage seams, markers, spill and consistent backing across the move. Check the brief. If still uncertain, inspect closer and defer keying.
+2. Classify **each target on each frame**. Separate subject (`rigid`, `deforming`, `hair`, `fur`, `fine`, `atmosphere`, `emission`, `reflection`, `shadow`, `glass`, `sky`, `absent`, `uncertain`) from backing (`none`, `green`, `blue`, `uncertain`). Look behind the actual edge. Blue sky, green paint and foliage can all resemble a screen in color statistics. Look for stage seams, markers, spill and consistent backing across the move. Check the brief. If still uncertain, inspect closer and defer keying.
 3. Give a difficulty, visual reason and action for each interval. Group adjacent frames only while the observations and method hold. Cover the whole range once per target, including one-frame events, holds and absences. A clean panel and a problem window can occupy the same frame. Ignore unrelated background complexity when judging the panel. Submit `plan` before tracking or inference. See the [request example](tools.md#assess-and-plan) or `guide tools`.
 
 | Difficulty | What the edge shows | First move |
@@ -72,3 +72,33 @@ For a visible car badge passing behind a post on location, use `none` for the ba
 On continuous motion, compare overlapping results before switching methods. A changing score alone should never switch the solver. Match defocus on a slow frame. Animate hard contours through the exposure center and sample the measured shutter. Preserve blur already baked into soft mattes.
 
 Check each split and union with `matte_check`, then use motion-aware `qc` against the plate. Compare both sides of every switch, gap and reversal over black and white. Repair only confirmed chatter on a copy. Preserve real flyaways, blinks and crossing timing.
+
+## Choosing a method after the 100-file study
+
+A frame score describes the whole image. A tiny moving prop, a hand in shadow or a hair gap can be the hardest target in an otherwise easy frame. Before tracking, make a list of the requested subjects, what moves together, what must be cut out, which interiors should be solid, where fractional coverage matters and which material needs another input. Name the parts that will actually be delivered. Keep working holdouts separate from deliverables.
+
+| Observed problem | Plan subject | First test | Stop and change course when |
+| --- | --- | --- | --- |
+| Helmet, propeller, rigid appliance | `rigid` | Fit a few keyed curves to shape and openings. Test similarity on the solid part before allowing affine or planar freedom. | A selector follows a logo, reflection, engine behind a blade or adjacent hand. |
+| Group of people or crossing limbs | `deforming` | Check one positive point on every member. Select each instance with a tight box, combine masks on one channel before edge refinement for a group, or keep channels separate for splits. | Any person disappears despite an acceptable total area. Recheck each hand, arm opening, overlap and gap between feet. |
+| Feathers, whiskers, distant receding animal | `fur` | Track body and appendages separately. Test a narrow trimap and repeat the prompt as apparent size changes. Key a foreground grass holdout. | A broad unknown band loses all certain foreground. Tighten it or protect the body with a core. Never apply the human portrait preset. |
+| Fence, rigging, bike, foliage, cables | `fine` | Split solid supports from thin lines. Compare a narrow band with a localized `sample_key` and check a wire and a hole at 1:1. | The selector fills negative space or the opening is below a proxy pixel. Go to the original resolution. |
+| Smoke, fountain spray, mist | `atmosphere` | Estimate soft density against a clean backing and isolate the emitter separately. | A hard outline becomes an opaque patch. Request a clean plate if the backing varies under the plume. |
+| Flame, neon, flare | `emission` | Use a localized value ramp for a separate light pass and keep the emitter isolated. | Energy is clipped. Ask for the original linear RGB or emission AOV. A light mask alone cannot reconstruct an additive element. |
+| Clear glass, reflections, cast shadow | `glass`, `reflection`, `shadow` | Track the aperture, moving reflection and receiving surface independently. Ask for available reflection, transmission, shadow or clean passes. | A silhouette would be mistaken for opacity. Deliver a labeled aperture if that is all the plate supports. |
+| Letterbox, pillarbox, burn-in | Separate holdout | Confirm the bounds visually, draw the active image polygon, and apply a final `intersect` using `settings.composite`. Test known empty pixels on every bar. | Do not assume black content is a bar. Check transitions and changing crops. |
+| Low light, blur, backlight or saturation | Underlying material | Test a second constant OCIO exposure in a separate proxy tree. Compare silhouettes, detail and RGB contamination separately. | A stabilizer erases a true feature or a vote removes a shoulder, shoe or hand. Reduce local weight or use a protected artist correction. |
+
+### Two-point key
+
+For a locally consistent two-color edge, run `assist` or `solve.settings.selector` with helper `sample_key`. In a crop, coordinates are in cropped pixels. Two patches define zero and full coverage. The projection is fixed through that continuous interval. Split at lighting changes. A single sampled reference must belong to every processed interval, so use normalized RGB when crossing cuts or request separate solves.
+
+```json
+{"helper":"sample_key","options":{"sample":{"frame":1001,"background":[24,68],"foreground":[75,60],"radius":2},"low":0.05,"high":0.95}}
+```
+
+Alternatively use `{"background":[0,0,0],"foreground":[1,1,1]}` for a luma ramp or swap them to select dark detail. Supply `weights:[0,0,1]` to isolate blue. RGB, per-channel weights and thresholds are normalized. The defaults weight RGB by 0.2126, 0.7152 and 0.0722. The helper projects onto the sampled RGB segment, remaps low to high, clamps and writes PNG16. This is a key on the working RGB view. Protect areas of similar brightness with an intersect or holdout. A bright beard against black may yield fine hair detail and a hole in the face. Combine that edge estimate with an opaque interior instead of using it alone.
+
+### Verify what the brief means
+
+Use `settings.anchors` on a planned solve or `anchors` on `matte_check`. Include foreground and exclusion tests at the hardest poses. Reserve at least one test away from the original model prompts. Reuse the same checks between alternatives. Probe a hard interior, a thin detail, an opening and an occluder. Recover the subject before optimizing motion consistency. If the plate is ambiguous, mark that region for review and say which input would resolve it.

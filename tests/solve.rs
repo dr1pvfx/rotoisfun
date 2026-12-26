@@ -294,3 +294,162 @@ print(json.dumps({"source":str(dst/"test.####.png"),"component":"red"}))
     }
     assert_eq!(fs::read_to_string(dir.join("calls")).unwrap(), expected);
 }
+
+#[test]
+fn anchors_and_specialized_materials_on_an_independent_still() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    RgbImage::from_fn(80, 48, |x, _| {
+        if x < 40 {
+            Rgb([5u8, 14, 76])
+        } else {
+            Rgb([247, 80, 40])
+        }
+    })
+    .save(dir.join("frame.png"))
+    .unwrap();
+    cli(dir, &["init", "shot.roto", "--source", "frame.png"], None);
+    cli(dir, &["assess", "shot.roto", "--output", "scan"], None);
+    let mut labels = json!({"targets":{}});
+    let kinds = [
+        "fine",
+        "fur",
+        "emission",
+        "atmosphere",
+        "shadow",
+        "reflection",
+    ];
+    for kind in kinds {
+        labels["targets"][kind] = json!([{"first":1,"last":1,"subject":kind,"screen":"none","difficulty":"hard","note":"Inspect the edge"}]);
+    }
+    fs::write(dir.join("labels.json"), labels.to_string()).unwrap();
+    let plan = cli(
+        dir,
+        &[
+            "plan",
+            "shot.roto",
+            "--assessment",
+            "scan",
+            "--labels",
+            "labels.json",
+            "--output",
+            "plan.json",
+        ],
+        None,
+    );
+    assert_eq!(plan["targets"], kinds.len());
+    let selector = json!({"helper":"sample_key","options":{"sample":{"frame":1,"background":[10,10],"foreground":[60,10],"radius":2}}});
+    for kind in kinds {
+        let r = solve(dir, kind, kind, json!({"selector":selector}), None);
+        assert_eq!(r["solve"]["profile"], kind);
+        assert_eq!(r["solve"]["temporal_range"], false);
+        assert!(
+            !r["solve"]["warnings"]
+                .to_string()
+                .contains("no_matched_samples")
+        );
+        assert_eq!(
+            r["passes"][0]["mode"],
+            if matches!(kind, "fine" | "fur") {
+                "native"
+            } else {
+                "raw"
+            }
+        );
+    }
+    let anchors = json!([{"frame":1,"x":20,"y":12,"radius":3,"min":0.0,"max":0.1},
+        {"frame":1,"x":54,"y":12,"min":0.9,"max":1.0},{"frame":1,"x":0,"y":0,"min":0.8,"max":1.0}]);
+    let r = solve(
+        dir,
+        "verify",
+        "emission",
+        json!({"selector":selector,"anchors":anchors}),
+        None,
+    );
+    assert_eq!(r["solve"]["anchors"]["checked"], 3);
+    assert_eq!(r["solve"]["anchors"]["failed"], 1);
+    assert_eq!(r["solve"]["warnings"], json!(["anchor_mismatch"]));
+    fs::write(dir.join("anchors.json"), anchors.to_string()).unwrap();
+    let check = cli(
+        dir,
+        &[
+            "matte-check",
+            "verify/delivery.roto",
+            "--anchors",
+            "anchors.json",
+            "--all",
+            "--compact",
+        ],
+        None,
+    );
+    assert_eq!(check["anchors"], r["solve"]["anchors"]);
+    for bad in [
+        json!({"frame":2,"x":4,"y":4,"min":0,"max":1}),
+        json!({"frame":1,"x":0,"y":1,"radius":2,"min":0,"max":1}),
+        json!({"frame":1,"x":0,"y":1,"min":1,"max":0}),
+    ] {
+        solve(
+            dir,
+            "rejected",
+            "emission",
+            json!({"selector":selector,"anchors":[bad]}),
+            Some("anchor 0"),
+        );
+        assert!(!dir.join("rejected").exists());
+    }
+}
+
+#[test]
+fn ocio_validates_sequences_before_starting_the_python_runtime() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for (args, message) in [
+        (vec!["inspect", "--config", "untrusted.ocio"], "built-in"),
+        (vec!["inspect", "--config", "show"], "startup"),
+        (
+            vec![
+                "prepare",
+                "--source",
+                "p.####.exr",
+                "--output",
+                "proxy",
+                "--input-space",
+                "ACEScg",
+            ],
+            "set last",
+        ),
+        (
+            vec![
+                "prepare",
+                "--source",
+                "p.####.exr",
+                "--last",
+                "1003",
+                "--output",
+                "proxy",
+                "--input-space",
+                "ACEScg",
+            ],
+            "missing plate frame 1001",
+        ),
+        (
+            vec![
+                "prepare",
+                "--source",
+                "p.exr",
+                "--last",
+                "1003",
+                "--output",
+                "proxy",
+                "--input-space",
+                "ACEScg",
+            ],
+            "multiple frames",
+        ),
+    ] {
+        let mut cmd = vec!["--ocio-python", "missing-python", "ocio"];
+        cmd.extend(args);
+        cli(dir, &cmd, Some(message));
+        assert!(!dir.join("proxy").exists());
+    }
+}

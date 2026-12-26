@@ -80,6 +80,8 @@ pub struct Settings {
     strength: Option<f32>,
     /// Try a bounded QC repair and recheck before recommending it. Defaults on for hair.
     repair: Option<bool>,
+    /// Coverage checks on the final candidate. Use full-plate coordinates including when the selector uses a crop.
+    anchors: Vec<crate::matte_check::Anchor>,
     /// Additional 16x16 tile origins [frame,x,y] to audit alongside detected events.
     tiles: Vec<[i32; 3]>,
 }
@@ -113,9 +115,17 @@ impl Solve {
         );
         let base = self.base.unwrap_or_else(|| self.target.clone());
         let mut s = self.settings;
+        crate::matte_check::validate_anchors(&s.anchors, &p, first, last)?;
+        ensure!(
+            !s.guide_only || s.anchors.is_empty(),
+            "anchors require a final candidate"
+        );
         let hair = profile == Profile::Hair;
         let screen = matches!(profile, Profile::Green | Profile::Blue);
-        let fine = (hair || profile == Profile::Sky) && !s.reblend;
+        let fine = matches!(
+            profile,
+            Profile::Hair | Profile::Fur | Profile::Fine | Profile::Sky
+        ) && !s.reblend;
         ensure!(
             !s.reblend
                 || (!s.portrait && s.refiner.is_none() && s.selector.is_none() && !s.guide_only),
@@ -190,7 +200,11 @@ impl Solve {
             Cleanup::default()
         };
         let [erode, dilate] = s.band.unwrap_or_else(|| {
-            if hair {
+            if profile == Profile::Fine {
+                [px(2.), px(7.)]
+            } else if profile == Profile::Fur {
+                [px(12.), px(36.)]
+            } else if hair {
                 [px(48.), px(96.)]
             } else {
                 [px(8.), px(16.)]
@@ -244,7 +258,7 @@ impl Solve {
         let can_track = last - first >= 2 && p.width.min(p.height) >= 24 && !s.guide_only;
         let strength = s.strength.unwrap_or(match profile {
             Profile::Hair => 0.83,
-            Profile::Deforming | Profile::Sky => 0.5,
+            Profile::Deforming | Profile::Sky | Profile::Fur => 0.5,
             _ => 0.,
         });
         ensure!((0.0..=1.).contains(&strength), "strength must be 0..1");
@@ -304,13 +318,14 @@ impl Solve {
                 json!({"profile":profile,"first":first,"last":last,"base":base,"target":self.target,
                 "selector":recipe.selector.as_ref().map(|h|&h.helper),"passes":passes,
                 "absent":recipe.absent,"cuts":recipe.cuts,"stabilize":recipe.stabilize,
-                "repair":repair,"dry_run":true}),
+                "repair":repair,"anchors":s.anchors.len(),"dry_run":true}),
             );
         }
         let review = Review {
             profile,
             repair,
             tiles: s.tiles,
+            anchors: s.anchors,
             target: self.target,
             guide_only: s.guide_only,
             progress,

@@ -5,7 +5,7 @@ Use native MCP tools when present. Otherwise use the same subcommands through th
 ## Assess and plan
 
 ```sh
-rotoisfun init shot.roto --source 'plate.####.exr' --first 1001 --last 1080 --fps 24 --brief "Visible bicycle. Separate wheels. Exclude fence."
+rotoisfun init shot.roto --source 'views/v01/plate.####.png' --first 1001 --last 1080 --fps 24 --brief "Visible bicycle. Separate wheels. Exclude fence."
 rotoisfun inspect shot.roto
 rotoisfun assess shot.roto --output review-v1
 rotoisfun assess-page review-v1 --page 1
@@ -32,12 +32,12 @@ MCP `assess` takes `{"project":"shot.roto","output":"review-v1"}`. Use a new dir
 }
 ```
 
-- Each target needs ordered inclusive intervals from first through last. Subjects are `rigid`, `deforming`, `hair`, `glass`, `sky`, `absent` or `uncertain`. Screens are `none`, `green`, `blue` or `uncertain`. Optional risks are `blink`, `occlusion`, `blur`, `fine_gaps`, `low_contrast`, `perspective`, `spill` and `reflections`.
+- Each target needs ordered inclusive intervals from first through last. Subjects are `rigid`, `deforming`, `hair`, `fur`, `fine`, `atmosphere`, `emission`, `reflection`, `shadow`, `glass`, `sky`, `absent` or `uncertain`. Screens are `none`, `green`, `blue` or `uncertain`. Optional risks are `blink`, `occlusion`, `blur`, `fine_gaps`, `low_contrast`, `perspective`, `spill` and `reflections`.
 - Include each new shot's first frame in `cuts`. Begin a new interval there for every target. Record false cut candidates in `dismissed` after inspecting both sides. Check all pages, since the summary lists only the first 32 candidates.
 - Compare `visual` and `pixel_difficulty` in the response. Review any discrepancy against the actual edge. Resolve `needs_review` before solving. Read `tools.actions` and `tools.key` for the proposed strategy and backing helper. Check the helper's runtime, input encoding and authorization before use. Planning runs no models.
 - Save the decisions with `output` (CLI `--output review-v1/plan.json`) pointing at a new JSON file in an existing folder. Keep the labels with the work. Complete planning before changing the project revision. Rescan if media changes in place, even if paths and revision stay the same.
 
-For a complete planned target, read [solve](solve.md). Use the saved plan and current revision with `solve` or `submit_solve`. Decide whether the result warrants a reblend using `evidence` and `review_gif`. Check `render` with `verify:true` on PNG output.
+For a complete planned target, read [solve](solve.md). Use the saved plan and current revision with `solve` or `submit_solve`. Decide whether the result warrants a reblend using `evidence` and `review_gif`. Check `render` with `verify:true` on PNG and EXR output.
 
 ## Inspect and edit
 
@@ -187,12 +187,12 @@ The edit moves existing anchors toward their neighbors with a centered three-fra
 rotoisfun inspect shot.roto --id 'front tire' --frame 1006
 rotoisfun preview shot.roto --frame 1006 --view overlay --max 0 --samples 8 --output check-1006.png
 rotoisfun qc shot.roto --channel wheel --samples 8 --shutter 0.5
-rotoisfun render shot.roto --output delivery/v01 --format exr --samples 8 --shutter 0.5 --check-temporal
+rotoisfun render shot.roto --output delivery/v01 --format exr --verify --samples 8 --shutter 0.5 --check-temporal
 rotoisfun export shot.roto --output delivery/shot.nk
 rotoisfun export shot.roto --channel wheel --output delivery/wheel.mask
 rotoisfun export shot.roto --output delivery/shot.py --samples 8 --shutter 0.5
 ```
 
-For crisp graphics with no observed motion blur use `--samples 1 --shutter 0`. PNG is straight white RGBA16. Use `--format png-splits` without `--channel` for one 16-bit grayscale folder per channel plus `alpha` in a single render. EXR is premultiplied white RGBA half with `<channel>.A` split planes unless a single channel was selected. `alpha` is the union. Nuke receives editable curves plus reads for enabled rasters, with approximate feather. For Flame, use a separate `.mask` per channel to keep holdouts local. Load it in GMask Tracer. Only enabled vector shapes become splines. Inspect the returned shape count, skipped rasters and warnings. Verify the first and last keyed poses, a deforming in-between, holds and subtractive regions. Blur and tangent interpolation can differ. Rebuild XOR in Flame. Retain the reference EXRs for raster coverage and exact blur.
+For crisp graphics with no observed motion blur use `--samples 1 --shutter 0`. PNG is straight white RGBA16. Use `--format png-splits` without `--channel` for one 16-bit grayscale folder per channel plus `alpha` in a single render. Use `guide color` before init for EXR or log image inputs. On EXR output copy the OCIO result’s `render` fields for display origin and pixel aspect. EXR is premultiplied white RGBA half (or float with `exr_float:true`) with `<channel>.A` split planes unless a single channel was selected. `alpha` is the union. Nuke receives editable curves plus reads for enabled rasters, with approximate feather. For Flame, use a separate `.mask` per channel to keep holdouts local. Load it in GMask Tracer. Only enabled vector shapes become splines. Inspect the returned shape count, skipped rasters and warnings. Verify the first and last keyed poses, a deforming in-between, holds and subtractive regions. Blur and tangent interpolation can differ. Rebuild XOR in Flame. Retain the reference EXRs for raster coverage and exact blur.
 
 A `.py` export generates a Python Batch builder, an editable GMask Tracer setup per vector split and rendered matte clips. Running the builder inside Flame creates a new group and saves a native .batch. Report this as pending until performed and checked. Preserve any adjacent media folders. Do not modify a live host project without authorization.

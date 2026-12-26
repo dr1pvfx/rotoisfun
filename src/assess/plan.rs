@@ -65,6 +65,12 @@ enum Subject {
     Rigid,
     Deforming,
     Hair,
+    Fur,
+    Fine,
+    Atmosphere,
+    Emission,
+    Shadow,
+    Reflection,
     Glass,
     Sky,
     Absent,
@@ -197,6 +203,30 @@ fn route(s: &Span, available: &Value) -> Value {
             actions.push("Keep a selector and continuous strand coverage. Use refine with a core and holdouts. Compare finished to stable with motion-aware qc, including moving gaps.");
             "soft_detail"
         }
+        Subject::Fur => {
+            actions.push("Separate the animal body and fine coat. Prompt against nearby animals. Anchor the core and use the smallest band that retains whiskers, plumage or fur. Hold out foreground grass. Avoid human detail models.");
+            "coat_detail"
+        }
+        Subject::Fine => {
+            actions.push("Split fine structures from the solid body. Test sample_key on a local patch and compare with a narrow trimap. Put a positive anchor on a wire and a negative one in its gap. Check at delivery resolution.");
+            "fine_structure"
+        }
+        Subject::Atmosphere => {
+            actions.push("Keep a soft density pass for smoke, spray or haze. Compare a local sample_key with a registered clean plate if available. Hold out hard edges. Avoid binarization and separate the source from its plume.");
+            "density"
+        }
+        Subject::Emission => {
+            actions.push("Separate the luminous core from halo and spill. Test sample_key with a local garbage mask. Request the original scene-linear emission for additive work. A clipped RGB plate cannot recover light energy.");
+            "emission"
+        }
+        Subject::Shadow => {
+            actions.push("Separate contact and penumbra from the caster. Compare a tracked clean surface against occluded areas. Use a dark foreground sample and a lit background in sample_key for uniform surfaces.");
+            "shadow_density"
+        }
+        Subject::Reflection => {
+            actions.push("Track the aperture independently. Exclude reflected motion from the planar fit. Mask highlights separately and request a clean plate or reflection AOV for physical separation.");
+            "reflection"
+        }
         Subject::Glass => {
             actions.push("Use the rim to define the aperture. Separate transmission, occupants and reflections. Verify fractional alpha over two backgrounds.");
             "transmission"
@@ -207,7 +237,7 @@ fn route(s: &Span, available: &Value) -> Value {
         }
         Subject::Absent | Subject::Uncertain => unreachable!(),
     };
-    if s.subject == Subject::Hair
+    if matches!(s.subject, Subject::Hair | Subject::Fur | Subject::Fine)
         || (s.subject == Subject::Sky && (s.difficulty != Difficulty::Easy || !s.risks.is_empty()))
     {
         if has("sam3") {
@@ -343,6 +373,12 @@ pub(crate) enum Profile {
     Rigid,
     Deforming,
     Hair,
+    Fur,
+    Fine,
+    Atmosphere,
+    Emission,
+    Shadow,
+    Reflection,
     Glass,
     Sky,
     Green,
@@ -429,6 +465,12 @@ pub(crate) fn reviewed(
             (_, Screen::Green) => Profile::Green,
             (_, Screen::Blue) => Profile::Blue,
             (Subject::Hair, _) => Profile::Hair,
+            (Subject::Fur, _) => Profile::Fur,
+            (Subject::Fine, _) => Profile::Fine,
+            (Subject::Atmosphere, _) => Profile::Atmosphere,
+            (Subject::Emission, _) => Profile::Emission,
+            (Subject::Shadow, _) => Profile::Shadow,
+            (Subject::Reflection, _) => Profile::Reflection,
             (Subject::Rigid, _) => Profile::Rigid,
             (Subject::Deforming, _) => Profile::Deforming,
             (Subject::Glass, _) => Profile::Glass,

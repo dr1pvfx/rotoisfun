@@ -26,7 +26,9 @@ pub fn register(entries: Vec<String>, backends: Option<PathBuf>) -> Result<()> {
             .split_once('=')
             .context("helper must be NAME=EXECUTABLE")?;
         ensure!(
-            !matches!(name, "chroma" | "guided") && !name.is_empty() && !map.contains_key(name),
+            !matches!(name, "chroma" | "guided" | "sample_key")
+                && !name.is_empty()
+                && !map.contains_key(name),
             "reserved or duplicate helper"
         );
         let path = PathBuf::from(path).canonicalize()?;
@@ -36,7 +38,8 @@ pub fn register(entries: Vec<String>, backends: Option<PathBuf>) -> Result<()> {
     if let Some(path) = backends {
         for (name, profile) in crate::backends::load(&path)? {
             ensure!(
-                !matches!(name.as_str(), "chroma" | "guided") && !map.contains_key(&name),
+                !matches!(name.as_str(), "chroma" | "guided" | "sample_key")
+                    && !map.contains_key(&name),
                 "reserved or duplicate helper {name}"
             );
             map.insert(name, Helper::Backend(Box::new(profile)));
@@ -48,7 +51,7 @@ pub fn register(entries: Vec<String>, backends: Option<PathBuf>) -> Result<()> {
 pub fn list() -> Value {
     let mut result: Value = serde_json::from_str(include_str!("../models.json")).unwrap();
     result["available"] = json!(
-        ["chroma", "guided"]
+        ["chroma", "guided", "sample_key"]
             .into_iter()
             .chain(
                 HELPERS
@@ -98,6 +101,12 @@ pub fn assist(p: &mut Project, a: &Assist) -> Result<tempfile::TempDir> {
     let output = dest.path().canonicalize()?;
     let result = if a.helper == "guided" {
         crate::guided::run(p, opts, &output)?;
+        Output {
+            source: output.join("alpha.####.png").to_string_lossy().to_string(),
+            component: "luma".into(),
+        }
+    } else if a.helper == "sample_key" {
+        crate::sample_key::run(p, opts, &output)?;
         Output {
             source: output.join("alpha.####.png").to_string_lossy().to_string(),
             component: "luma".into(),
