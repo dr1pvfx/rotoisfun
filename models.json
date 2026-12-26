@@ -2,11 +2,17 @@
   "helpers": [
     {"name":"chroma","use":"Built-in green or blue dominance key. No weights.","options":{"screen":"green","low":0.03,"high":0.38}},
     {"name":"guided","use":"Edge-aware luma refinement. Mutes the input raster on success.","options":{"raster":"rough","radius":5,"epsilon":0.001}},
+    {"name":"vitmatte","use":"Refine a registered three-level trimap with the plate. Supply a grayscale raster ID.","code":"https://github.com/hustvl/ViTMatte","weights":"https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main","options":{"trimap":"guide"}},
     {"name":"sam3","use":"Text-prompted video segmentation","code":"https://github.com/facebookresearch/sam3","weights":"https://huggingface.co/facebook/sam3/tree/main","options":{"text":"red bicycle"}},
     {"name":"sam2","use":"Box-prompted video segmentation","code":"https://github.com/facebookresearch/sam2","weights":"https://huggingface.co/facebook/sam2.1-hiera-large/tree/main","options":{"box":[10,20,80,150]}},
     {"name":"corridorkey2","use":"Green or blue screen matting","code":"https://github.com/nikopueringer/CorridorKey2.0","weights":"https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main","options":{}}
   ],
+  "surface_models": [
+    {"name":"gnm","use":"Google GNM v4 Head with GLR and temporal fitting. Use surface with an operator-registered solver.","code":"https://github.com/google/GNM","weights":"https://huggingface.co/google/gnm-v4","landmarks":"https://huggingface.co/google/glr-v4"},
+    {"name":"mediapipe","use":"Relative-depth face proxy with canonical UVs. Use surface with an operator-registered solver.","code":"https://github.com/google-ai-edge/mediapipe","weights":"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"}
+  ],
   "import": [
+    {"name":"MatAnyone 2","code":"https://github.com/pq-yang/MatAnyone2","weights":"https://huggingface.co/PeiqingYang/MatAnyone2","use":"Import full-resolution human coverage into the detail channel of fuse."},
     {"name":"Sammie-Roto","code":"https://github.com/Zarxrax/Sammie-Roto","use":"Attach exported PNG sequences via the raster edit."},
     {"name":"MatAnyone","code":"https://github.com/pq-yang/MatAnyone","weights":"https://huggingface.co/PeiqingYang/MatAnyone/tree/main","use":"Import human alpha sequences as raster layers."}
   ]

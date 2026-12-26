@@ -6,6 +6,7 @@ checkout if present. Read skills/rotoisfun-dev/SKILL.md and skills/rotoisfun/SKI
 Build the locked release, check FFmpeg, and install the CLI and both skills.
 If unknown, ask which shots folder and inference backend I prefer. Offer
 offline tools, a local model, my ComfyUI server, or a hosted matte API.
+For edge refinement or 3D face work, offer ViTMatte, GNM or MediaPipe as needed.
 Configure my choice and connect stdio MCP to that shots folder. Preserve
 my other client settings and keep credentials in my environment.
 Verify CLI and MCP with the bundled synthetic smoke test. Ask before
@@ -25,6 +26,8 @@ Tell me what passed, what still needs setup and how to start a shot.
   <a href="docs/workspace.md">Spline editor</a> &nbsp;·&nbsp;
   <a href="#motion-tracking">Tracking</a> &nbsp;·&nbsp;
   <a href="#portrait-studies">Portraits</a> &nbsp;·&nbsp;
+  <a href="#combining-model-outputs">Fusion</a> &nbsp;·&nbsp;
+  <a href="#face-projection-and-relighting">Face 3D</a> &nbsp;·&nbsp;
   <a href="#matte-qc">Matte QC</a> &nbsp;·&nbsp;
   <a href="#helpers-and-model-downloads">Models</a> &nbsp;·&nbsp;
   <a href="#deliver">Nuke &amp; Flame</a>
@@ -94,7 +97,7 @@ The artist brief ran through the local MCP workflow. Shot-specific scripts used 
 - **Feature containment** · The rendered iris mattes stayed inside the eye apertures. The eye apertures stayed inside the face on all 140 frames.
 - **Motion** · The studio master had zero flagged temporal windows. See the [daylight curl comparison](#when-a-curl-moves) for a closer look at false positives and real chatter.
 
-Only the rendered matte visualization is published here. The two source clips are by Ivan S on Pexels, [studio](https://www.pexels.com/video/a-medium-shot-of-a-woman-posing-for-the-camera-8496824/) and [daylight](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/), under the [Pexels license](https://www.pexels.com/license/).
+The public examples use rendered mattes and shaded geometry. The source clips stay local. The two source clips are by Ivan S on Pexels, [studio](https://www.pexels.com/video/a-medium-shot-of-a-woman-posing-for-the-camera-8496824/) and [daylight](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/), under the [Pexels license](https://www.pexels.com/license/).
 
 </details>
 
@@ -105,6 +108,38 @@ Only the rendered matte visualization is published here. The two source clips ar
 **Watch the gap at frame 1053.** A centroid-based check flagged 52 frames in the daylight portrait. Local tracking and plate colors supported real movement at all 52 peak locations. Checking the rest of the image found seven frames with concentrated opacity pulses, including this gap. The original alerts stay in the report.
 
 An independent check using OpenCV DIS flow counted **86 → 2** large deviations inside that 56 × 56 crop on frame 1053 and **311 → 122** across all 68 three-frame windows. This measures agreement with neighboring mattes. It cannot certify every strand. [See the method and limits](docs/temporal.md#daylight-portrait-check).
+
+### Combining model outputs
+
+[![Frame 1053 curls from the selector, trimap, RVM, ViTMatte and three-model fusion](docs/images/fusion.png)](docs/images/fusion.png)
+
+The three-model close-up uses a MediaPipe selection, an RVM estimate for support and ViTMatte for fine edges. We ran that combination on frames 1052–1054.
+
+> Track which person to keep. Use the soft matte for curls, protect the face with a core shape and hold out the hand. Show me where the inputs disagree.
+
+[`fuse`](docs/fusion.md) treats segmentation and edge coverage as separate decisions. Give it a selector from roto or segmentation, and soft coverage from a matting tool. Ask for a **trimap** to mark the uncertain band for [ViTMatte](docs/vitmatte.md). Add independent support, a confidence mask or artist keep and holdout shapes when needed.
+
+```sh
+rotoisfun fuse shot.roto --base selector --detail soft --output review/pass
+rotoisfun qc review/pass/fused.roto --motion-aware --repair-output review/stable
+```
+
+In a separate two-model test across all 70 daylight frames, the raw RVM matte had 1,070 large motion-aligned deviations. Fusion with a MediaPipe selector had 1,118. Contour-preserving repair brought that to **204**. Stronger detail recovery reached **146**, with some changes to the silhouette. [Compare the measurements and settings](docs/fusion.md). These are separate runs from the tuned curl example above.
+
+### Face projection and relighting
+
+[![One GNM Head solve under a moving light, as signed camera normals remapped for display, and with an animated UV checker.](docs/images/face-projection.gif)](docs/images/face-projection.gif)
+
+**70 frames · 12,466 skin vertices · 24,820 triangles · 1 UV tile**. The lighting test uses the exported normals. The grid uses the same solve's skin UVs. The display crop follows the face and samples every other frame.
+
+Ask an agent to fit a face, pin a repair to a clean reference frame, or deliver normals for a relight. The native `surface` command writes signed float EXRs, depth, UV and ST maps, an optional inverse atlas, an animated USD mesh and matching projection camera. Reuse an existing mesh JSON, register [Google GNM Head](docs/gnm.md) for a perspective solve or use the lighter [MediaPipe proxy](docs/face-mesh.md).
+
+```sh
+rotoisfun surface shot.roto --mesh head.json --reference 1035 \
+  --channel skin --atlas 1024 --obj --output review/face
+```
+
+For the daylight example we ran Google's small GLR landmark model, PnP initialization and temporal fitting with 120 steps per stage. The median of frame-level landmark errors was **1.42 px**. The [surface guide](docs/surface.md) explains the camera estimate, channel conventions, UV cleanup and validation. The projection is relative to the head. It cannot recover an independent world camera track.
 
 ## Quick start
 
@@ -141,6 +176,8 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
 | Measure motion | `trackers` lists native methods. `track_points` probes landmarks. `track` propagates one or more Béziers and reports uncertain frames. |
 | Get a mask | `assist` runs a registered helper or model profile and `trace` fits an outline to its result. |
+| Combine models | `fuse` writes a new matte, disagreement maps and a trimap. Use `guide fusion` to choose controls. |
+| Project a cleanup | `surface` accepts a saved mesh or a registered solver. Use `guide surface` to interpret the camera and data passes. |
 | Check the result | Start with `matte_check` and `{"all":true,"compact":true}`. Use `preview` on a full-resolution crop and `qc` to expand temporal warnings. |
 
 ### Codex
@@ -283,8 +320,10 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 | `sam3` | Segment matching objects from text | [Setup](docs/sam.md) · [SAM 3 weights](https://huggingface.co/facebook/sam3/tree/main) |
 | `sam2` | Follow an instance from a box | [Setup and all sizes](docs/sam.md) · [SAM 2.1 Large](https://huggingface.co/facebook/sam2.1-hiera-large/tree/main) |
 | `corridorkey2` | Green or blue screen, soft alpha, optional hints | [Setup](docs/corridorkey.md) · [CorridorKey 2.0 weights](https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main) |
+| `vitmatte` | Edge coverage from a plate and trimap | [Setup](docs/vitmatte.md) · [Small model](https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main) |
+| `surface` solvers | Perspective GNM or orthographic MediaPipe | [GNM Head and GLR](docs/gnm.md) · [MediaPipe](docs/face-mesh.md) |
 | `comfy-birefnet` | Foreground extraction through ComfyUI | [Setup](docs/backends.md) · [BiRefNet v2 weights](https://huggingface.co/Comfy-Org/BiRefNet-v2/tree/main/background_removal) |
-| External masks | Import PNG or RGBA EXR sequences | [Sammie-Roto](https://github.com/Zarxrax/Sammie-Roto) · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
+| External masks | Import PNG or RGBA EXR sequences | [MatAnyone 2](https://github.com/pq-yang/MatAnyone2) · [Sammie-Roto](https://github.com/Zarxrax/Sammie-Roto) · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
 
 [Extend the tool with an executable](docs/helpers.md) in any language. Helpers are registered explicitly at startup. No shell is exposed to MCP. Raster layers preserve fractional coverage. Vectorization follows the largest exterior and needs separate work for holes, fine hair, disjoint parts and changing topology.
 

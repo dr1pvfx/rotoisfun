@@ -68,6 +68,7 @@ pub fn list() -> Value {
         })
         .collect();
     result["backends"] = json!(backends);
+    result["surface_solvers"] = json!(crate::surface::available());
     result
 }
 #[derive(Deserialize)]

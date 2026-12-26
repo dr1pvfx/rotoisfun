@@ -37,7 +37,7 @@ async fn call(p: impl Run + Send + 'static) -> CallToolResult {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Read the embedded workflow, tracking, matte-qc, tools or practice section for agent recipes, motion, edges and blur."
+        description = "Read the embedded workflow, tracking, matte-qc, fusion, surface, tools or practice section for agent recipes, motion, edges and blur."
     )]
     async fn guide(&self, Parameters(p): Parameters<Guide>) -> CallToolResult {
         call(p).await
@@ -108,7 +108,7 @@ impl Server {
         call(p).await
     }
     #[tool(
-        description = "List native and registered helpers, configured inference profiles and their allowed inputs, optional weights and supported interchange."
+        description = "List native and registered matte helpers, inference profiles and their allowed inputs, surface_solvers, model sources and interchange."
     )]
     fn models(&self) -> CallToolResult {
         CallToolResult::structured(helpers::list())
@@ -117,6 +117,18 @@ impl Server {
         description = "Run a trusted helper or configured inference profile on every plate frame and attach a soft matte. Check models first. Confirm authorization for transfers and costs before network use."
     )]
     async fn assist(&self, Parameters(p): Parameters<Assist>) -> CallToolResult {
+        call(p).await
+    }
+    #[tool(
+        description = "Fuse a base subject with a soft detail channel in a trimap band. Optional support, confidence, core and holdout. Use trimap_only to prepare a refiner. Writes a separate review package in a new directory."
+    )]
+    async fn fuse(&self, Parameters(p): Parameters<crate::fusion::Fuse>) -> CallToolResult {
+        call(p).await
+    }
+    #[tool(
+        description = "Export an animated USD mesh and camera, and signed normal, UV, depth, reference ST and optional inverse UV maps. Pass either mesh JSON or a trusted solver name from models.surface_solvers. Use channel for occlusion, reference for projections, atlas for inverse UV resolution. Writes a fresh directory."
+    )]
+    async fn surface(&self, Parameters(p): Parameters<crate::surface::Surface>) -> CallToolResult {
         call(p).await
     }
     #[tool(

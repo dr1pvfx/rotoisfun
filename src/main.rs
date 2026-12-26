@@ -1,6 +1,7 @@
 mod api;
 mod backends;
 mod edit;
+mod fusion;
 mod gmask;
 mod guided;
 mod helpers;
@@ -16,6 +17,7 @@ mod motion;
 mod motion_qc;
 mod render;
 mod store;
+mod surface;
 mod temporal;
 mod trace;
 mod track;
@@ -39,6 +41,9 @@ struct Cli {
     /// Trusted inference profiles for ComfyUI or HTTP services. Read only at startup.
     #[arg(long, global = true)]
     backends: Option<PathBuf>,
+    /// Register a trusted local geometry solver as NAME=EXECUTABLE.
+    #[arg(long = "surface-solver", global = true)]
+    surface_solvers: Vec<String>,
     /// Upper bound for the shared CPU pool (defaults to available parallelism).
     #[arg(long, global = true)]
     threads: Option<usize>,
@@ -95,6 +100,10 @@ enum Action {
         #[arg(long, default_value = "{}")]
         options: String,
     },
+    /// Combine a semantic matte with soft detail or export a refiner trimap.
+    Fuse(fusion::Fuse),
+    /// Export animated mesh, camera, normals, UVs and reference-frame ST maps.
+    Surface(surface::Surface),
     /// List model sources and registered helpers.
     Models,
     /// Read the embedded agent workflow, recipes, or edge and motion guidance.
@@ -126,6 +135,7 @@ enum Action {
 }
 fn execute(cli: Cli) -> Result<Option<Value>> {
     helpers::register(cli.helpers, cli.backends)?;
+    surface::register(cli.surface_solvers)?;
     if let Some(threads) = cli.threads {
         ensure!(threads > 0, "threads must be positive");
         rayon::ThreadPoolBuilder::new()
@@ -200,6 +210,8 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             request.options = serde_json::from_str(&options)?;
             request.run()?
         }
+        Action::Fuse(p) => p.run()?,
+        Action::Surface(p) => p.run()?,
         Action::Models => helpers::list(),
         Action::Guide(p) => p.run()?,
         Action::Render(p) => p.run()?,

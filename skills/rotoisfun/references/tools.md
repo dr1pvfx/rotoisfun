@@ -45,6 +45,16 @@ For an exported matte from Sammie-Roto or another tool, use this edit with match
 
 For a rough full-shot raster, try the built-in `guided` helper with `{"raster":"rough","radius":5,"epsilon":0.001}` and the same output channel. It fits coverage to local plate luminance and disables the original layer. Check for background texture leaking into the edge, especially on similarly bright surfaces. Disable the new result and re-enable the original if worse. Compare the [guided filtering paper](https://pubmed.ncbi.nlm.nih.gov/23599054/).
 
+## Combine model outputs
+
+Use `guide fusion` for the full contract. On a working copy, keep each input on its own named channel. The combined alpha of that working project includes all inputs. Call `fuse` with `{"project":"shot.roto","base":"selector","detail":"soft","output":"fusion-v1"}`. Add a third independent `support` channel if available. Use `core` to protect solid foreground and `holdout` for occluders. Review the trimap and disagreement maps over the plate. Run `qc` on `fusion-v1/fused.roto` with `motion_aware:true` and compare against individual source masks. A tighter trimap can cut out thin strands. Plate-color refinement can introduce chatter.
+
+For ViTMatte first use `trimap_only:true` and omit `detail`. Attach the resulting `trimap.####.png` as a disabled luma raster named `guide`, spanning every frame. Run registered helper `vitmatte` via `assist` with `options:{"trimap":"guide"}` into a separate detail channel. Then fuse that channel with the original selector.
+
+## Face cleanup and projection
+
+Read `guide surface` and `models.surface_solvers`. Call `surface` with `{"project":"shot.roto","solver":"gnm","reference":1007,"channel":"skin","atlas":1024,"output":"fit-v1"}` using an actual visible-skin channel and clear reference pose. A registered MediaPipe solver gives an orthographic proxy. Use `mesh` instead of `solver` to reuse solved JSON. Check `manifest.json`, projection over the plate, UV seams, blinks and occlusions. Surface EXRs contain signed RGB normals, A coverage, Z depth, uv.RG and st.RG reference coordinates. Mask projection by `min(A, st.B)`. Keep data linear. The camera matches this face solve and does not establish a world-space camera track.
+
 ## Inspect matte quality
 
 Call MCP `guide` with `{"section":"matte-qc"}` for the professional review workflow. A small first call is `matte_check` with `{"project":"shot.roto","all":true,"compact":true,"samples":8,"shutter":0.5}`. Check individual channels, including those hidden by opaque layers.

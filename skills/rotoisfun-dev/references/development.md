@@ -12,6 +12,8 @@ Reproduce the behavior on a fresh synthetic shot first. Check the installed exec
 | Motion | `src/track.rs` handles translation. `src/motion.rs` and `src/motion/` implement point probes, flow, fitting and spline propagation. See `docs/tracking.md` and `examples/check_tracking.py`. |
 | QC | `src/temporal.rs` scans rendered coverage. `src/motion_qc.rs` evaluates plate evidence for motion-aware QC. `src/matte_check.rs`, `matte_metrics.rs`, `matte_alignment.rs` and `matte_views.rs` implement spatial checks, comparisons and inspection views. See `docs/temporal.md` and `docs/matte-qc.md`. |
 | Inference | `src/helpers.rs` handles registration, dispatch and raster validation. `src/backends.rs` handles profile-driven transports. `src/guided.rs` is a native refinement example. `helpers/` contains external adapter examples. `models.json` supplies the static catalog. |
+| Fusion and trimaps | `src/fusion.rs` implements `fuse`. Check `tests/fusion.rs` and `helpers/vitmatte.py` for the refiner path. |
+| Face and camera | `src/surface.rs` validates the mesh and launches registered solvers. `src/surface/raster.rs` writes data passes and `geometry.rs` exports USD, camera JSON and OBJ. Check `tests/surface.rs` and the optional `helpers/gnm_head.py` and `helpers/face_mesh.py`. |
 | Viewer | `src/viewer.rs` serves the assets in `ui/` over loopback. Keep the private route, stale-save checks and media restrictions intact. See `docs/workspace.md`. |
 | Exports | `src/hosts.rs` generates Nuke and Flame handoffs. `src/gmask.rs` and `src/gmask/` write editable mask setups. Check `hosts/`, `docs/hosts.md` and host-specific tests. |
 

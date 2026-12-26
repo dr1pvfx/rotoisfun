@@ -74,3 +74,10 @@ For MCP call `assist` with an object. Replace the revision in either example wit
 ```
 
 Run `matte_check` on that channel and inspect edge crops, including partial coverage. Keep the hidden `.rotoisfun/` directory with the shot. Profile changes take effect after server restart. If a new native transport is required, follow the [development reference](development.md) and test with local fixtures before live calls.
+
+
+## Multi-model and geometry workflows
+
+Use the native `fuse` command for combining named matte channels or generating a three-level trimap. See `docs/fusion.md` and `docs/vitmatte.md` for a new refiner. Evaluate integrated results on both temporal consistency and fine-detail retention. Keep individual inputs so a failing stage can be isolated.
+
+Register geometry solvers separately with `--surface-solver NAME=EXECUTABLE`. The process receives explicit local shot, frame range, rate and output arguments. Geometry uses the stable JSON format in `docs/surface.md`. Follow `docs/gnm.md` for a perspective head or `docs/face-mesh.md` for a lightweight proxy. Check `models.surface_solvers` and verify on a short sequence before a long fit. Avoid reporting an estimated face projection as a world-space matchmove.
