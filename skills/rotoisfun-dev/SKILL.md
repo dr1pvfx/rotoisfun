@@ -1,6 +1,6 @@
 ---
 name: rotoisfun-dev
-description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, Resolve clip matte linking, grading EXRs, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
+description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, metric depth, Resolve clip matte linking, grading EXRs, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
 ---
 
 # Develop rotoisfun
@@ -40,6 +40,19 @@ Rebuild after editing the embedded helpers and host bridge. From the checkout, s
 ```
 
 The smoke test checks MCP discovery, EXR readback, linear coverage, OCIO RGB, trimming, job polling, preview, root restrictions and disabled host access. The host fixtures simulate Resolve. In a disposable live project, validate an offset trim first, apply the requested link, verify registration and repeat preflight to check idempotence. Inspect a real layer and key offset manually before claiming live compatibility. Never use a client project for an unsolicited test.
+
+## Extend metric depth
+
+Read `guide depth`. Keep checkpoints outside the repository in a trusted startup directory. Register a local model name in `models.json`, implement its local-only loader and meter calibration in `helpers/depth_models.py`, and declare its paths in `helpers/depth_job.py`. Use a fresh stream per cut for video models. Do not mix relative disparity with metric Z. Keep the two full float Z planes separate from graded RGB and linear mask packs. The Rust worker bundle is embedded at compile time. Rebuild and run the following in the selected grading environment.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p 'test_depth*.py'
+"$PY" -B skills/rotoisfun-dev/scripts/smoke_depth.py --bin target/release/rotoisfun
+```
+
+The smoke test checks actual stdio MCP with seven synthetic frames and known Z. Supply `--model`, an appropriate `--device` and optional `--focal-px` to exercise approved installed weights. Inspect the shot at full resolution for accuracy. Separate contract checks from visual acceptance.
+
+On macOS, check stderr for duplicate AVFoundation classes when combining PyAV from Depth Pro 2 with OpenCV from beauty or motion filtering. Some wheels bundle different FFmpeg libraries. If this occurs, use compatible builds or separate the passes. Generate the Z sequence first, then supply that master as `depth_source` to the beauty job in its own environment. Check frame numbering and leave `depth_strength` at zero on the second pass to preserve the processed Z.
 
 ## Choose the smallest change
 

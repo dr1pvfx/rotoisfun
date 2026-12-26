@@ -18,10 +18,14 @@ pub struct Preview {
     /// One actual multichannel master EXR.
     #[arg(long)]
     exr: PathBuf,
-    /// Names without the .A suffix in sheet order. Defaults to all named mattes.
+    /// Matte names without .A, or Z and depth_raw.Z for camera depth. Defaults to named mattes.
     #[arg(long = "channel")]
     #[serde(default)]
     channels: Vec<String>,
+    /// Fixed white and black distances for log depth previews, in meters.
+    #[arg(long, num_args = 2)]
+    #[serde(default)]
+    depth_range: Vec<f32>,
     /// Display-relative left, top, width, height.
     #[arg(long, num_args = 4)]
     #[serde(default)]
@@ -72,7 +76,7 @@ impl Preview {
                 && w <= 32768
                 && h <= 32768
                 && w * h <= 134_217_728
-                && header.channels.list.len() <= 68
+                && header.channels.list.len() <= 70
                 && w * h * header.channels.list.len() <= 512_000_000,
             "EXR exceeds preview limits"
         );
@@ -112,6 +116,18 @@ impl Preview {
                 && top <= dh as u32 - ch,
             "crop outside display"
         );
+        let [near, far] = if self.depth_range.is_empty() {
+            [0.25, 100.]
+        } else {
+            self.depth_range
+                .try_into()
+                .ok()
+                .context("depth_range needs near and far in meters")?
+        };
+        ensure!(
+            near > 0. && near < far && far.is_finite(),
+            "expected 0 < near < far"
+        );
         let mut names = self.channels;
         let list = &layer.channel_data.list;
         if names.is_empty() {
@@ -121,8 +137,8 @@ impl Preview {
                 .collect();
         }
         ensure!(
-            (1..=16).contains(&names.len()),
-            "select 1 to 16 named mattes"
+            (1..=20).contains(&names.len()),
+            "select 1 to 20 mattes or depth planes"
         );
         let n = names.len() as u32;
         let cols = match n {
@@ -149,7 +165,13 @@ impl Preview {
                 name.is_ascii() && !name.is_empty() && !names[..i].contains(name),
                 "use distinct ASCII matte names"
             );
-            let key = format!("{name}.A");
+            let depth = matches!(name.as_str(), "Z" | "depth_raw.Z")
+                && list.iter().any(|c| c.name.to_string() == *name);
+            let key = if depth {
+                name.clone()
+            } else {
+                format!("{name}.A")
+            };
             let channel = list
                 .iter()
                 .find(|c| c.name.to_string() == key)
@@ -161,16 +183,36 @@ impl Preview {
             let mut plane = GrayImage::new(cw, ch);
             let mut sum = 0.;
             let mut peak = 0f32;
+            let mut low = f32::INFINITY;
+            let mut valid = 0u64;
             for (x, y, p) in plane.enumerate_pixels_mut() {
                 let index =
                     ((y + top) as usize + dy as usize) * w + (x + left) as usize + dx as usize;
                 let v = channel.sample_data.value_by_flat_index(index).to_f32();
-                ensure!((0.0..=1.0).contains(&v), "invalid coverage in {key}");
+                let value = if depth {
+                    ensure!(v.is_finite() && v >= 0., "invalid metric value in {key}");
+                    if v == 0. {
+                        continue;
+                    }
+                    ((far.ln() - v.ln()) / (far.ln() - near.ln())).clamp(0., 1.)
+                } else {
+                    ensure!((0.0..=1.0).contains(&v), "invalid coverage in {key}");
+                    v
+                };
+                valid += 1;
+                low = low.min(v);
                 sum += v as f64;
                 peak = peak.max(v);
-                *p = Luma([(v * 255.).round() as u8]);
+                *p = Luma([(value * 255.).round() as u8]);
             }
-            samples.push(json!({"channel":key,"mean":sum/(cw*ch) as f64,"max":peak}));
+            if depth {
+                samples.push(json!({"channel":key, "units":"meters", "valid":valid,
+                    "min":(valid>0).then_some(low),"max":(valid>0).then_some(peak),
+                    "mean":(valid>0).then(|| sum/valid as f64),
+                    "log_white_black_m":[near,far]}));
+            } else {
+                samples.push(json!({"channel":key,"mean":sum/(cw*ch) as f64,"max":peak}));
+            }
             let reduced = imageops::resize(&plane, pw, ph, FilterType::Triangle);
             let x0 = 16 + i as u32 % cols * (tile + 16);
             let y0 = 16 + i as u32 / cols * (ph + 48);

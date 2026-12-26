@@ -508,11 +508,26 @@ class Shot:
                 self.stamp if (first, last) == (self.lo, self.hi) else fingerprint(self.seq, first, last)
             )
             require(actual == shot["source_stamp"], "Source changed since Resolve inventory")
-        self.preset = shot.get("preset", req["preset"])
-        require(self.preset in ("people", "beauty", "custom"), "Choose people, beauty or custom")
-        self.auto = self.preset != "custom"
-        self.ready = not self.auto or available[self.preset]
-        names = list(Beauty.BEAUTY if self.preset == "beauty" else Beauty.PEOPLE if self.auto else ())
+        import depth_job
+
+        self.preset = "depth" if req["preset"] == "depth" else shot.get("preset", req["preset"])
+        require(
+            self.preset in ("people", "beauty", "custom", "depth"),
+            "Choose people, beauty, depth or custom",
+        )
+        self.beauty = self.preset in ("people", "beauty")
+        depth_opts = depth_job.options(shot, req)
+        self.depth = (
+            depth_job.Plan(base, self, depth_opts) if depth_opts or self.preset == "depth" else None
+        )
+        self.auto = self.beauty or bool(self.depth and (not self.depth.external or self.depth.strength))
+        self.ready = (not self.beauty or available[self.preset]) and not (
+            self.depth and self.depth.missing
+        )
+        self.ready = bool(self.ready)
+        names = list(Beauty.BEAUTY if self.preset == "beauty" else Beauty.PEOPLE if self.beauty else ())
+        if self.depth:
+            names.extend(depth_job.SPLITS)
         self.masks = {}
         require(isinstance(shot.get("masks", {}), dict), "masks must map names to mask descriptors")
         self.mask_stamps = {}
@@ -631,6 +646,9 @@ class Shot:
             * (req["bits"] // 8)
         )
 
+        if self.depth:
+            self.raw_bytes += self.frames * meta["width"] * meta["height"] * 8
+
     def decode(self):
         import grade_exr
         import model_color
@@ -691,19 +709,29 @@ class Shot:
         rgb = np.rint(rgb * 255).astype(np.uint8)
         return rgb if self.movie else canvas(rgb, info)
 
-    def process(self, engine, frame, raw):
+    def process(self, engine, frame, raw, extra=None):
         import numpy as np
 
         x, y, w, h = self.aperture
         active = np.s_[y : y + h, x : x + w]
         masks = {}
         qc = dict(frame=frame, flags=[])
+        depth = None
+        if extra is not None:
+            rgb, stats, depth, splits, info = extra
         if engine is not None:
-            if frame in self.cuts:
+            if frame in self.cuts or (extra is not None and info["reset"] == "cut_candidate"):
                 engine.reset()
-            rgb = np.ascontiguousarray(self.preview(raw)[active])
+            if extra is None:
+                rgb = np.ascontiguousarray(self.preview(raw)[active])
+                stats = self.model_stats
             masks = engine.process(rgb, frame)
-            qc = dict(engine.qc, model_rgb=self.model_stats)
+            qc = dict(engine.qc, model_rgb=stats)
+        if extra is not None:
+            masks.update(splits)
+            qc.update(depth=info, model_rgb=stats)
+            if info["reset"] == "cut_candidate" or info["temporal"]["cut_candidate"]:
+                qc["flags"].append("depth_cut_candidate")
         for key, (seq, options, start) in self.masks.items():
             if key in self.names:
                 masks[key] = mask_plane(seq, start + frame - self.lo, options, self.meta)[active]
@@ -717,9 +745,9 @@ class Shot:
                 plane[active] = masks[key]
                 planes[key] = plane
         qc["coverage"] = {k: float(v.mean()) for k, v in planes.items()}
-        return planes, qc
+        return planes, qc, depth
 
-    def write(self, root, frame, raw, planes):
+    def write(self, root, frame, raw, planes, depth=None):
         import grade_exr
 
         def filename(item):
@@ -731,6 +759,7 @@ class Shot:
             filename(self.patterns[0]),
             planes,
             packs=packs,
+            depth=depth,
             source=raw if req["mode"] != "masks" else None,
             source_space=self.tag_space if req["mode"] == "source" else None,
             precision="half" if req["bits"] == 16 else "float",
@@ -743,7 +772,7 @@ class Shot:
             target_space=self.target,
         )
 
-    def render(self, root, engine, emit):
+    def render(self, root, engine, emit, depth_engines):
         from concurrent.futures import ThreadPoolExecutor
 
         if engine:
@@ -777,17 +806,22 @@ class Shot:
             ThreadPoolExecutor(max_workers=1) as writer,
         ):
             pending = None
-            for n, raw in enumerate(decoded, self.lo):
+            frames = (
+                self.depth.frames(decoded, depth_engines, emit)
+                if self.depth
+                else ((n, raw, None) for n, raw in enumerate(decoded, self.lo))
+            )
+            for n, raw, extra in frames:
                 emit(dict(stage=f"grading shot {self.index} frame {n-self.lo+1}/{self.frames}"))
-                planes, qc = self.process(engine, n, raw)
+                planes, qc, depth = self.process(engine, n, raw, extra)
                 if pending:
                     record(pending.result(), previous)
                 if overlap:
-                    pending = writer.submit(self.write, root, n, raw, planes)
+                    pending = writer.submit(self.write, root, n, raw, planes, depth)
                     previous = qc
                 else:
-                    record(self.write(root, n, raw, planes), qc)
-                del planes, raw
+                    record(self.write(root, n, raw, planes, depth), qc)
+                del planes, raw, extra, depth
             if pending:
                 record(pending.result(), previous)
         require(
@@ -815,6 +849,8 @@ class Shot:
             qc_flags=dict(flags),
             verified_files=verified,
         )
+        if self.depth:
+            report["depth"] = self.depth.info
         return dict(self.row, mattes=self.patterns, grading=report)
 
 
@@ -827,7 +863,10 @@ def run(req, emit):
     started = time.monotonic()
     req = req.copy()
     require(req["mode"] in ("masks", "source", "convert"), "Choose masks, source or convert")
-    require(req["preset"] in ("people", "beauty", "custom"), "Choose people, beauty or custom")
+    require(
+        req["preset"] in ("people", "beauty", "depth", "custom"),
+        "Choose people, beauty, depth or custom",
+    )
     require(req["bits"] in (16, 32), "Choose 16 or 32 bits")
     require(
         req["mode"] == "convert" or req.get("target_space") is None, "target_space is only for convert"
@@ -899,7 +938,9 @@ def run(req, emit):
         unsupported=len(skipped),
         raw_bytes=sum(s.raw_bytes for s in shots),
         layers=list(dict.fromkeys(k for s in shots for k in s.names)),
-        missing_presets=sorted(set(s.preset for s in shots if not s.ready)),
+        missing_presets=sorted(set(s.preset for s in shots if s.beauty and not available[s.preset])),
+        missing_depth=sorted(set(s.depth.missing for s in shots if s.depth and s.depth.missing)),
+        depth_models=sorted(set(s.depth.name for s in shots if s.depth)),
     )
     output = local(req["output"], output=True) if req.get("output") else None
     if output:
@@ -917,6 +958,7 @@ def run(req, emit):
                 masks=s.names,
                 display_window=s.meta["display_window"],
                 view=s.view_info,
+                depth=s.depth.info if s.depth else None,
                 output_space=(
                     s.target
                     if req["mode"] == "convert"
@@ -931,7 +973,9 @@ def run(req, emit):
         return summary
     require(output, "Missing grading output")
     require(
-        summary["ready"], "Missing models or dependencies. Check grade_prep dry_run and guide grading"
+        summary["ready"],
+        "Missing models or dependencies. Check grade_prep dry_run. "
+        + " ".join(summary["missing_depth"]),
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".grade-") as tmp:
@@ -939,11 +983,14 @@ def run(req, emit):
         rows = []
         flags = Counter()
         with contextlib.ExitStack() as stack:
+            import depth_job
+
+            depth_engines = depth_job.Engines()
             engines = {}
             for s in shots:
-                if s.auto and s.preset not in engines:
+                if s.beauty and s.preset not in engines:
                     engines[s.preset] = stack.enter_context(Beauty(s.preset))
-                row = s.render(root, engines.get(s.preset), emit)
+                row = s.render(root, engines.get(s.preset), emit, depth_engines)
                 rows.append(row)
                 flags.update(row["grading"]["qc_flags"])
         summary.update(

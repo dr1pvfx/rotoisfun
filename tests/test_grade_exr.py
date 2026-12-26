@@ -104,6 +104,75 @@ class GradeEXR(unittest.TestCase):
         np.testing.assert_array_equal(pixels[:, :, 0], self.mask)
         np.testing.assert_array_equal(pixels[:, :, 1:4], 0)
 
+    def test_depth_keeps_float_precision_and_stays_out_of_rgba_and_packs(self):
+        # Cross strip boundaries and include both sub-half and above-half values.
+        mask = np.tile(self.mask, (70, 1))
+        depth = {"Z": mask * np.float32(3.1415927), "depth_raw.Z": mask * np.float32(100213.37)}
+        depth["Z"][0, 1] = 1.e-10
+        pack = self.root / "pack.exr"
+        result = grade.write_frame(self.path, {"hair": mask}, depth=depth,
+                                   packs=[(pack, ["hair"])], origin=(-7, 45))
+        self.assertEqual(result["depth_channels"], ["Z", "depth_raw.Z"])
+        self.assertEqual(result["depth_precision"], "float")
+        self.assertEqual(result["depth_units"], "meters")
+        self.assertEqual(result["verified_files"], 2)
+        self.assertEqual(result["masks"], ["hair"])
+        self.assertEqual(result["rgba"], ["hair", None, None, None])
+        spec, saved = self.read(self.path)
+        self.assertEqual(spec.get_string_attribute("rotoisfun:depth_units"), "meters")
+        self.assertEqual(spec.getattribute("rotoisfun:depth_invalid"), 0.)
+        self.assertEqual(spec.channelnames[spec.z_channel], "Z")
+        self.assertEqual(spec.get_string_attribute("ocio:colorspace"), "Raw")
+        for i, name in enumerate(spec.channelnames):
+            self.assertEqual(spec.channelformat(i), oiio.FLOAT if name in depth else oiio.HALF)
+            if name in depth:
+                np.testing.assert_array_equal(saved[:, :, i], depth[name])
+            elif name in ("R", "hair.A"):
+                np.testing.assert_array_equal(saved[:, :, i], mask.astype(np.float16))
+            else:
+                np.testing.assert_array_equal(saved[:, :, i], 0)
+        spec, saved = self.read(pack)
+        self.assertEqual(spec.channelnames, ("R", "G", "B", "A"))
+        self.assertEqual(spec.format, oiio.HALF)
+        self.assertIsNone(spec.getattribute("rotoisfun:depth_units"))
+        np.testing.assert_array_equal(saved[:, :, 0], mask.astype(np.float16))
+        np.testing.assert_array_equal(saved[:, :, 1:3], 0.)
+        np.testing.assert_array_equal(saved[:, :, 3], 1.)
+
+    def test_depth_aligns_with_display_and_bypasses_ocio(self):
+        # Extra source samples at left and below have no estimated depth.
+        rgba = np.full((5, 8, 4), .25, dtype=np.float32)
+        rgba[:, :, 3] = 1.
+        source = self.write("plate.exr", rgba, xy=(-4, 5), full=(-2, 5, 6, 4))
+        depth = {"Z": self.mask * 4.2 + .75, "depth_raw.Z": self.mask * 12.123}
+        for precision in ("half", "float"):
+            path = self.root / f"{precision}.exr"
+            grade.write_frame(path, {"skin": self.mask}, source=source, depth=depth,
+                              **dict(self.studio, precision=precision))
+            spec, saved = self.read(path)
+            self.assertEqual(spec.get_string_attribute("ocio:colorspace"), "ACEScg")
+            self.assertEqual((spec.x, spec.y, spec.full_x, spec.full_y), (-4, 5, -2, 5))
+            self.assertEqual(spec.get_float_attribute("PixelAspectRatio"), 1.25)
+            for name, plane in depth.items():
+                want = np.zeros((5, 8), np.float32)
+                want[:4, 2:] = plane
+                idx = spec.channelnames.index(name)
+                self.assertEqual(spec.channelformat(idx), oiio.FLOAT)
+                np.testing.assert_array_equal(saved[:, :, idx], want)
+            np.testing.assert_array_equal(saved[:, :, spec.channelnames.index("A")], 1.)
+            self.assertFalse(np.allclose(saved[:, :, 0], rgba[:, :, 0]))
+
+    def test_rejects_bad_depth_before_publication(self):
+        depth = {"Z": self.mask, "depth_raw.Z": self.mask}
+        for wrong in ({}, {"Z": self.mask}, dict(depth, extra=self.mask), self.mask,
+                      dict(depth, Z=self.mask - 1), dict(depth, Z=self.mask[:1]),
+                      dict(depth, Z=self.mask.astype(np.float16)),
+                      dict(depth, Z=self.mask * np.nan),
+                      dict(depth, **{"depth_raw.Z": np.full_like(self.mask, np.inf)})):
+            with self.assertRaisesRegex(ValueError, "[Dd]epth"):
+                grade.write_frame(self.path, {"hair": self.mask}, depth=wrong)
+            self.assertFalse(self.path.exists())
+
     def test_crop_and_overscan_follow_moving_data_across_negative_display_origin(self):
         full = (-2, -1, 6, 4)
         channels = ["beauty." + c for c in "RGBA"] + ["depth.Z"]

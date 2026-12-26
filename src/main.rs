@@ -71,6 +71,8 @@ struct Cli {
 enum Action {
     /// Prepare raster grading masks, optionally with source or OCIO-converted picture.
     GradePrep(Box<grade::Grade>),
+    /// Estimate metric Z and near/mid/far masks. See guide depth and set --depth-model.
+    Depth(Box<grade::Grade>),
     /// Inspect named grading mattes in one EXR as a labeled PNG.
     GradePreview {
         #[command(flatten)]
@@ -177,7 +179,7 @@ enum Action {
     Qc(Qc),
     /// Check topology, edge quality, temporal stability and optional reference agreement.
     MatteCheck(matte_check::Check),
-    /// Print JSON Schema for project, edits, solve, grading or recipe.
+    /// Print JSON Schema for project, edits, solve, grading, depth or recipe.
     Schema {
         #[arg(default_value = "project")]
         kind: String,
@@ -207,6 +209,7 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
     }
     let v = match cli.command {
         Action::GradePrep(p) => p.run()?,
+        Action::Depth(p) => p.depth_only().run()?,
         Action::GradePreview { request, output } => {
             ensure!(
                 output.extension().is_some_and(|s| s == "png"),
@@ -330,8 +333,8 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
             "recipe" => json!(schemars::schema_for!(refine::Recipe)),
             "solve" => json!(schemars::schema_for!(refine::Settings)),
-            "grading" => json!(schemars::schema_for!(grade::Grade)),
-            _ => anyhow::bail!("choose project, edits, solve, grading or recipe"),
+            "grading" | "depth" => json!(schemars::schema_for!(grade::Grade)),
+            _ => anyhow::bail!("choose project, edits, solve, grading, depth or recipe"),
         },
         Action::Serve { project, port } => {
             viewer::serve(&project, port)?;

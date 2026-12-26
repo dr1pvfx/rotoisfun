@@ -109,6 +109,24 @@ class GradeLink(ResolveFixture):
     def test_full_media_float_source(self):
         self.check_link(full=True)
 
+    def test_depth_master_with_half_mattes_links_once(self):
+        inventory = bridge.run(dict(action="inventory"), self.host)
+        shot, = inventory["shots"]
+        # This fixture's R pass contains frame-specific positive sample values.
+        shot.update(depth_source=shot["source"], depth_channel="R")
+        helpers = Path(__file__).resolve().parents[1] / "helpers"
+        with patch.object(sys, "path", [str(helpers), *sys.path]):
+            import grade_prep
+            result = grade_prep.run(dict(
+                inventory=inventory, output=str(self.root / "depth"), shots=[], skip_unsupported=False,
+                full_media=True, preset="depth", mode="source", bits=16, channels=[], packs=False,
+                display_ready=False, config="ocio://studio-config-latest", dry_run=False), lambda _: None)
+        request = dict(action="link", delivery=result["delivery"], selection="master", mode="clip")
+        self.assertTrue(bridge.run(request, self.host)["ready"])
+        self.assertEqual(bridge.run(dict(request, apply=True), self.host)["added"], 1)
+        self.assertEqual(bridge.run(dict(request, apply=True), self.host)["existing"], 1)
+        self.storage.AddClipMattesToMediaPool.assert_called_once()
+
     def test_lost_frame_after_preflight_blocks_all_additions(self):
         request = self.publish(True)
         self.assertTrue(bridge.run(request, self.host)["ready"])

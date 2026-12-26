@@ -1,6 +1,6 @@
 ---
 name: rotoisfun
-description: Plan and rotoscope a shot from a brief with rotoisfun CLI or MCP. Use for frame-by-frame assessment, cars and hard edges, hair, sky, green or blue screen keying, animated Bézier mattes, tracking, trimap refinement, edge stabilization, matte fusion and QC, face projections, Resolve grading prep, multichannel EXR clip mattes, beauty splits, split renders and editable Nuke or Flame GMask Tracer handoffs.
+description: Plan and rotoscope a shot from a brief with rotoisfun CLI or MCP. Use for frame-by-frame assessment, cars and hard edges, hair, sky, green or blue screen keying, animated Bézier mattes, tracking, trimap refinement, edge stabilization, matte fusion and QC, face projections, metric video depth maps, Resolve grading prep, multichannel EXR clip mattes, beauty splits, split renders and editable Nuke or Flame GMask Tracer handoffs.
 ---
 
 # Rotoisfun
@@ -10,6 +10,10 @@ Act as the roto artist. Work through the shot, save an editable project, inspect
 ## Separate the model view from the master
 
 Use one fixed Rec.709 SDR model view per shot. Inspect tags, source part, alpha association, gamut and transfer with `ocio`, then confirm the color decision with `guide color`. Specify the actual camera `input_space` for log even when a movie claims BT.709. Check `resolved_by` for assumptions. Use automatic HDR mapping for confirmed BT.2020 PQ or HLG, and leave finished Rec.709 alone. Never infer log or gamut from brightness. Avoid double transforms and adaptive per-frame exposure. For mixed media set overrides per shot. Check highlights, spill, shadows and model clipping. Preserve signed original RGB, raw A and linear masks.
+
+## Metric depth
+
+For depth maps or distance-based grades read `guide depth` and inspect `models.depth_models`. Prefer existing aligned metric Z via `depth_source` or a production-approved model. Apple Depth Pro 2 weights have research-only terms. Never download weights automatically. For a calibrated plate consider `da3-metric` with the actual `depth_focal_px`. Use `depth` for Z and distance splits or add `depth_model` to `grade_prep` alongside beauty. Preflight with `dry_run:true`. Inspect readiness, supplied lens, active image, meters and cut boundaries. Keep near, far and feather distances fixed per shot. For long jobs submit `submit_grade_prep` with the chosen preset. Review `Z`, `depth_raw.Z` and the three masks with the same `grade_preview.depth_range` across frames. Check moving edges, occlusions, reflections and scale against known distances. Keep alpha separate. Treat predicted scale as an estimate.
 
 ## Grading prep and clip mattes
 

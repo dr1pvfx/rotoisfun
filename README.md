@@ -15,6 +15,9 @@ original RGB and alpha for delivery. Only convert the master on request.
 For Resolve grade prep, read guide grading, set up my local models,
 test the offline EXR workflow, and configure local scripting if requested.
 I want to choose external matte layers myself. Leave grades untouched.
+For metric depth, read guide depth and check my existing Z passes or
+approved local models. Test depth over MCP with a synthetic EXR first.
+Keep research-only Apple Depth Pro 2 weights out of client work.
 Test a planned solve, coverage anchors, motion evidence, a comparison GIF
 and verified PNG and EXR outputs.
 Offer GNM or MediaPipe if I need a face solve.
@@ -290,6 +293,31 @@ rotoisfun render hero.roto --format exr --source-rgba --exr-float --output deliv
 
 Specify the actual camera space when container labels are incomplete or misleading. For a picture EXR, `--source-rgba` reopens the original plate. The combined matte goes to `alpha.A` alongside the individual masks. Keep the source and proxy manifest online. Use 32-bit float for matching decoded float samples.
 
+## Depth maps for grading and compositing
+
+> $rotoisfun Add depth to this shot. Keep the original RGBA, give me foreground, midground and background controls, and compare the raw and processed depth at the moving edges.
+
+Use `depth` for a standalone pass, or add `depth_model` to a beauty job. Models see the same Rec.709 SDR image as the roto tools. Depth stays in meters, even in a half-float picture master.
+
+| EXR channel | Use |
+| --- | --- |
+| `Z` | Float32 camera-axis distance for depth effects |
+| `depth_raw.Z` | Float32 estimate before optional temporal filtering |
+| `depth_near.A`, `depth_mid.A`, `depth_far.A` | Soft distance bands with fixed thresholds across the shot |
+
+The [setup and model downloads](docs/depth.md) cover **Apple Depth Pro 2** S, B, L and H+ with joint video inference, original **Depth Pro** in PyTorch or Transformers, **Depth Anything 3 Metric Large** and existing Z EXRs. Apple restricts [Depth Pro 2 weights](https://github.com/apple-aiml-research/ml-depth-pro-2/blob/main/LICENSE_MODEL) to noncommercial research. For client work use an approved source such as a rendered Z pass, or evaluate [DA3 Metric Large](https://huggingface.co/depth-anything/DA3METRIC-LARGE) with calibrated focal length. No weights ship with rotoisfun.
+
+```sh
+rotoisfun depth --source 'plates/car.####.exr' --first 1001 --last 1048 \
+  --depth-source 'cg/z.####.exr' --depth-near 3 --depth-far 12 \
+  --depth-feather 0.4 --output depth-v1
+rotoisfun grade-preview --exr depth-v1/shot_0001/master/shot_0001_master.1001.exr \
+  --channel Z --channel depth_raw.Z --channel depth_near --channel depth_mid \
+  --channel depth_far --depth-range 0.5 50 --output depth-review.png
+```
+
+For moving subjects, the optional filter uses forward and backward optical flow and checks RGB and depth agreement before reusing a previous estimate. Mark cuts and review focus changes, glass, hair, fast motion and scale before using the result.
+
 ## Resolve grading prep
 
 > $rotoisfun Grade prep the current Resolve cut. Masks only, 16-bit. Link each multichannel EXR back to its clip. I’ll choose the layers on the Color page. Keep my grades and nodes untouched.
@@ -375,6 +403,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Automate a planned target | `solve` runs a material-specific recipe. Use `submit_solve` and `solve_status` for background work. See `guide solve` and `schema solve`. |
 | Compare versions | [`evidence`](docs/evidence.md) measures matched samples and checks four neighbors. [`review_gif`](docs/review-gif.md) exports moving crops and marked QC windows. |
 | Combine models | `fuse` writes a new matte, disagreement maps and a trimap. Use `guide fusion` to choose controls. |
+| Generate metric depth | `depth` reads local models or registered Z passes. Use `guide depth` for focal calibration, temporal filtering and distance masks. |
 | Prepare grading masks | `grade_prep` checks a conform. `submit_grade_prep` renders in the background. `grade_preview` shows named planes read from the EXR. |
 | Attach mattes to Resolve clips | `resolve` reads an inventory, checks a delivery or registers external mattes when `apply:true`. Start MCP with `--enable-resolve` for live access. |
 | Project a cleanup | `surface` accepts a saved mesh or a registered solver. Use `guide surface` to interpret the camera and data passes. |
@@ -536,6 +565,7 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 | `vitmatte` | Edge coverage from a plate and trimap | [Setup](docs/vitmatte.md) · [Small model](https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main) |
 | `mematte` | High-resolution trimap refinement with a tiled decoder | [Setup](docs/mematte.md) · [MEMatte weights](https://github.com/linyiheng123/MEMatte#results) |
 | `rvm` | Recurrent whole-person video alpha, separate detail estimate | [Local ONNX setup](docs/rvm.md) · [RVM weights](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0) |
+| `depth` models | Per-pixel distance and grading bands | [Model setup](docs/depth.md) · [Apple Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) · [DA3 Metric](https://huggingface.co/depth-anything/DA3METRIC-LARGE) |
 | `surface` solvers | Perspective GNM or orthographic MediaPipe | [GNM Head and GLR](docs/gnm.md) · [MediaPipe](docs/face-mesh.md) |
 | `comfy-birefnet` | Foreground extraction through ComfyUI | [Setup](docs/backends.md) · [BiRefNet v2 weights](https://huggingface.co/Comfy-Org/BiRefNet-v2/tree/main/background_removal) |
 | External masks | Import PNG or RGBA EXR sequences | [MatAnyone 2](https://github.com/pq-yang/MatAnyone2) · [Sammie-Roto](https://github.com/Zarxrax/Sammie-Roto) · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
@@ -593,6 +623,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
+
+Run [the depth smoke test](skills/rotoisfun-dev/scripts/smoke_depth.py) with the grading interpreter and `--bin target/release/rotoisfun`. It checks mixed-precision Z and source RGBA through MCP without weights. Add `--model` for an installed checkpoint.
 
 Run [the offline grading smoke test](skills/rotoisfun-dev/scripts/smoke_grading.py) with the grading interpreter and `--bin target/release/rotoisfun`. It checks real EXR output over MCP without opening Resolve.
 

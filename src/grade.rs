@@ -22,6 +22,9 @@ pub struct Options {
     /// Trusted local grading models. See guide grading.
     #[arg(long, global = true)]
     grade_models: Option<PathBuf>,
+    /// Trusted local depth weights. Defaults to ROTOISFUN_DEPTH_MODELS or grade-models.
+    #[arg(long, global = true)]
+    depth_models: Option<PathBuf>,
     /// Additional read-only source media root for MCP grading. Repeat for more volumes.
     #[arg(long, global = true)]
     grade_media: Vec<PathBuf>,
@@ -37,10 +40,14 @@ pub fn register(mut opts: Options) -> Result<()> {
     if opts.grade_python.is_none() {
         opts.grade_python = std::env::var_os("ROTOISFUN_GRADE_PYTHON").map(PathBuf::from);
     }
+    if opts.depth_models.is_none() {
+        opts.depth_models = std::env::var_os("ROTOISFUN_DEPTH_MODELS").map(PathBuf::from);
+    }
     for p in opts
         .grade_media
         .iter_mut()
         .chain(opts.grade_models.iter_mut())
+        .chain(opts.depth_models.iter_mut())
     {
         *p = p
             .canonicalize()
@@ -218,7 +225,7 @@ pub struct Grade {
     /// New directory for multichannel EXRs, QC and delivery.json. Optional for dry_run.
     #[arg(long)]
     output: Option<PathBuf>,
-    /// beauty, people or custom for supplied masks only.
+    /// beauty, people, depth for depth only, or custom for supplied masks.
     #[arg(long, default_value = "beauty")]
     #[serde(default = "beauty")]
     preset: String,
@@ -269,6 +276,42 @@ pub struct Grade {
     display: Option<String>,
     #[arg(long)]
     view: Option<String>,
+    /// Optional metric depth. depth-pro-2-s/b/l/h, depth-pro, depth-pro-hf, da3-metric or exr.
+    #[arg(long)]
+    depth_model: Option<String>,
+    /// Existing aligned EXR with positive Z in meters. Use #### for a sequence.
+    #[arg(long)]
+    depth_source: Option<PathBuf>,
+    /// EXR Z channel name for supplied metric maps (default Z).
+    #[arg(long)]
+    depth_channel: Option<String>,
+    /// First source depth file number, default follows plate frame numbering.
+    #[arg(long)]
+    depth_first: Option<i32>,
+    /// Calibrated horizontal focal length in pixels at the input resolution.
+    #[arg(long)]
+    depth_focal_px: Option<f64>,
+    /// Inference device. auto, cpu, cuda or mps.
+    #[arg(long)]
+    depth_device: Option<String>,
+    /// Apple Depth Pro 2 buffered video window (1..64, default 16).
+    #[arg(long)]
+    depth_window: Option<u32>,
+    /// Overlap between video windows (default min(4, window/4)).
+    #[arg(long)]
+    depth_overlap: Option<u32>,
+    /// Motion-compensated post-filter 0..1. Defaults to 0 for DP2 and supplied Z, 0.6 otherwise.
+    #[arg(long)]
+    depth_strength: Option<f32>,
+    /// Near/mid transition in meters, default 2.
+    #[arg(long)]
+    depth_near: Option<f32>,
+    /// Mid/far transition in meters, default 8.
+    #[arg(long)]
+    depth_far: Option<f32>,
+    /// Soft transition half-width in meters, default 0.25.
+    #[arg(long)]
+    depth_feather: Option<f32>,
     /// Confirm a display-ready Rec.709 input. Exclusive with input_space.
     #[arg(long)]
     #[serde(default)]
@@ -280,6 +323,15 @@ pub(crate) fn bundle(script_dir: &Path) -> Result<()> {
         (
             "source_render.py",
             include_str!("../helpers/source_render.py"),
+        ),
+        ("depth_job.py", include_str!("../helpers/depth_job.py")),
+        (
+            "depth_models.py",
+            include_str!("../helpers/depth_models.py"),
+        ),
+        (
+            "depth_temporal.py",
+            include_str!("../helpers/depth_temporal.py"),
         ),
         ("grade_prep.py", include_str!("../helpers/grade_prep.py")),
         ("grade_exr.py", include_str!("../helpers/grade_exr.py")),
@@ -324,6 +376,9 @@ fn runtime(script_dir: &Path) -> Result<Command> {
     if let Some(p) = &opts.grade_models {
         cmd.env("ROTOISFUN_GRADE_MODELS", p);
     }
+    if let Some(p) = &opts.depth_models {
+        cmd.env("ROTOISFUN_DEPTH_MODELS", p);
+    }
     Ok(cmd)
 }
 
@@ -333,6 +388,11 @@ impl Run for Grade {
     }
 }
 impl Grade {
+    pub fn depth_only(mut self) -> Self {
+        self.preset = "depth".to_owned();
+        self
+    }
+
     pub fn with_progress(mut self, progress: Arc<Mutex<String>>) -> Result<Value> {
         *progress.lock().unwrap() = "reading grading conform".into();
         ensure!(

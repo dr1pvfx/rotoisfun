@@ -1,4 +1,4 @@
-"""Write grading EXRs from numeric masks and optional original float beauty.
+"""Write grading EXRs from numeric masks, optional float beauty and metric depth.
 
 The caller supplies display-window masks in final output order. Only the beauty
 RGB enters OCIO. Use an isolated worker per show config and sequence.
@@ -17,6 +17,8 @@ import numpy as np
 import OpenImageIO as oiio
 import PyOpenColorIO as ocio
 
+
+_DEPTH_CHANNELS = ("Z", "depth_raw.Z")
 
 # https://docs.acescentral.com/specifications/acescg/
 _AP1 = (.713, .293, .165, .830, .128, .044, .32168, .33767)
@@ -193,6 +195,11 @@ def _write(path, fields, display, data, aspect, attrs, precision, compression, v
     spec.full_x, spec.full_y, spec.full_width, spec.full_height = display
     spec.channelnames = names
     spec.alpha_channel = 3
+    has_depth = "Z" in fields
+    formats = {name: oiio.FLOAT if name in _DEPTH_CHANNELS else spec.format for name in names}
+    if has_depth:
+        spec.z_channel = names.index("Z")
+        spec.channelformats = list(formats.values())
     spec.attribute("compression", compression)
     spec.attribute("PixelAspectRatio", aspect)
     for name, (kind, value) in attrs.items():
@@ -208,8 +215,14 @@ def _write(path, fields, display, data, aspect, attrs, precision, compression, v
                 lo, hi = max(row, top), min(end, top+height)
                 if lo < hi and plane is not None:
                     view = block[lo-row:hi-row, left-x:left-x+width, i]
-                    view[:] = plane if np.isscalar(plane) else plane[lo-top:hi-top]
-            if precision == "half":
+                    samples = plane if np.isscalar(plane) else plane[lo-top:hi-top]
+                    # Interleaved mixed-format scanlines must stay float32.
+                    # Round only the channels that will be stored as half.
+                    if has_depth and formats[name] == oiio.HALF:
+                        with np.errstate(over="raise"):
+                            samples = np.asarray(samples, dtype=np.float16)
+                    view[:] = samples
+            if not has_depth and precision == "half":
                 with np.errstate(over="raise"):
                     block = block.astype(np.float16)
             yield row, end, block
@@ -235,7 +248,8 @@ def _write(path, fields, display, data, aspect, attrs, precision, compression, v
         order = actual.channelnames
         if (len(order) != len(fields) or set(order) != set(fields) or actual.deep
                 or actual.get_int_attribute("oiio:subimages", 1) != 1
-                or actual.format != spec.format or any(f != spec.format for f in actual.channelformats)
+                or any(actual.channelformat(i) != formats[name] for i, name in enumerate(order))
+                or (has_depth and actual.z_channel != order.index("Z"))
                 or [actual.x, actual.y, actual.width, actual.height] != data
                 or [actual.full_x, actual.full_y, actual.full_width, actual.full_height] != display
                 or actual.get_float_attribute("PixelAspectRatio", 1.) != np.float32(aspect)):
@@ -253,12 +267,14 @@ def _write(path, fields, display, data, aspect, attrs, precision, compression, v
 def write_frame(path, planes, *, source=None, precision="half", config="ocio://default",
                 input_space=None, target_space=None, alpha="associated", subimage=0,
                 layer="", channels=None, origin=(0, 0), pixel_aspect=1.0, packs=None,
-                verify=True, compression="zip", fps=None, source_space=None):
+                verify=True, compression="zip", fps=None, source_space=None, depth=None):
     """Write a flat multilayer float EXR plus optional RGB mask packs.
 
     For file input, source display geometry and PAR take precedence. Keep
     overscan, pad missing beauty with transparent black and align masks to
     display coordinates. Empty slots are zero. Pack A is always one.
+    Optional Z and depth_raw.Z are float32 meters on the display window.
+    Zero denotes missing depth. These planes are exclusive to the master.
     """
     if precision not in ("half", "float"):
         raise ValueError("precision must be half or float")
@@ -266,8 +282,9 @@ def write_frame(path, planes, *, source=None, precision="half", config="ocio://d
         raise ValueError("Choose lossless EXR compression")
     if alpha not in ("associated", "straight", "ignore"):
         raise ValueError("alpha must be associated, straight or ignore")
-    if not planes or len(planes) > 1020:
-        raise ValueError("Expected 1..1020 matte planes")
+    max_masks = 1020 if depth is None else 1020 - len(_DEPTH_CHANNELS)
+    if not planes or len(planes) > max_masks:
+        raise ValueError(f"Expected 1..{max_masks} matte planes")
     masks = {}
     for name, plane in planes.items():
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,239}", name):
@@ -281,6 +298,14 @@ def write_frame(path, planes, *, source=None, precision="half", config="ocio://d
         if not np.isfinite(a).all() or a.min() < 0 or a.max() > 1:
             raise ValueError(f"Expected finite coverage in [0,1] for {name}")
         masks[name] = a.astype(np.float32, copy=False)
+    if depth is not None:
+        if not isinstance(depth, dict) or set(depth) != set(_DEPTH_CHANNELS):
+            raise ValueError("Depth requires both Z and depth_raw.Z")
+        for name, plane in depth.items():
+            if (not isinstance(plane, np.ndarray) or plane.dtype != np.float32
+                    or plane.shape != (height, width) or not np.isfinite(plane).all()
+                    or plane.min() < 0):
+                raise ValueError(f"Expected finite nonnegative display-sized float32 depth for {name}")
     display = _window(*origin, width, height)
     data = display
     info = transform = beauty = None
@@ -358,6 +383,15 @@ def write_frame(path, planes, *, source=None, precision="half", config="ocio://d
         fields = {c: (beauty[:, :, i] if i < beauty.shape[2] else 1., info["data_window"])
                   for i, c in enumerate("RGBA")}
     fields.update({f"{name}.A": (plane, display) for name, plane in masks.items()})
+    depth_info = {}
+    if depth is not None:
+        fields.update({name: (depth[name], display) for name in _DEPTH_CHANNELS})
+        # A masks-only master and its independent packs share the Raw tags.
+        # Keep depth metadata exclusive to the master.
+        attrs = {**attrs, "rotoisfun:depth_units": ("string", "meters"),
+                 "rotoisfun:depth_invalid": ("float", 0.)}
+        depth_info = dict(depth_channels=list(_DEPTH_CHANNELS), depth_precision="float",
+                          depth_units="meters")
     outputs = [(_local(path, new=True), fields, attrs)]
     mappings = []
     for destination, group in packs or ():
@@ -387,4 +421,4 @@ def write_frame(path, planes, *, source=None, precision="half", config="ocio://d
                 data_window=data, pixel_aspect=aspect, precision=precision,
                 compression=compression, channels=channel_order, masks=list(masks),
                 rgba=rgba, packs=mappings, verified_files=len(created) if verify else 0,
-                source=info, transform=transform, oiio_version=oiio.VERSION_STRING)
+                source=info, transform=transform, oiio_version=oiio.VERSION_STRING, **depth_info)
