@@ -6,6 +6,7 @@
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
   <a href="#connect-an-agent">MCP &amp; CLI</a> &nbsp;·&nbsp;
   <a href="docs/workspace.md">Spline editor</a> &nbsp;·&nbsp;
+  <a href="#temporal-stability">Temporal QC</a> &nbsp;·&nbsp;
   <a href="#helpers-and-model-downloads">Models</a> &nbsp;·&nbsp;
   <a href="#deliver">Nuke &amp; Flame</a>
 </p>
@@ -18,16 +19,14 @@ rotoisfun gives a vision agent direct access to the shot through **native MCP or
 
 > Roto car 27. Give me the paint, side glass and tires as separate mattes. Leave the window open on the paint pass. Keep the ground shadow out.
 
-[![Car 27 in the rotoisfun workspace at frame 1025, with the bodywork spline selected and its animation keys below](docs/images/coast-run.png)](docs/images/coast-run.png)
+[![Coast Run. Animated Bézier curves follow car 27, then a wipe reveals the rendered alpha and separate paint, glass and wheel mattes.](docs/images/coast-run.gif)](docs/images/coast-run.gif)
 
-| [![Wheel arch and hood close-up with Bézier handles and adjacent key poses](docs/images/coast-detail.png)](docs/images/coast-detail.png) | [![Isolated white bodywork matte with black window and wheel openings](docs/images/coast-matte.png)](docs/images/coast-matte.png) |
-| --- | --- |
-| **1007 · Check the curve**<br>Blue and orange show the neighboring keys. Look for drift where the arch meets the tire. | **1025 · Check the split**<br>Isolate `paint`. The glass and tires have their own channels, so the openings stay black. |
+**49 frames · 24 fps · 5 splines · 3 splits** &nbsp; [View stills](#inside-the-workspace) &nbsp;·&nbsp; [How temporal QC works](#temporal-stability)
 
-*Coast Run* is an original illustration. These screenshots come from the running editor. The [scene generator](examples/showcase/coast.cjs) draws the plate and seeds the editable curves from the same outlines.
+*Coast Run* is an original illustration. The [scene generator](examples/showcase/coast.cjs) draws the plate and seeds the curves. The [GIF script](examples/showcase/reel.cjs) reads the animated control points from `inspect`, then plays the same frames in reverse to show the four mattes from `render`. Each matte uses eight shutter samples at 180°.
 
 <details>
-<summary><b>Recreate Coast Run</b> &nbsp;·&nbsp; 49 frames &nbsp;·&nbsp; 1920 × 1080 &nbsp;·&nbsp; 24 fps &nbsp;·&nbsp; 5 splines</summary>
+<summary><b>Recreate the 1920 × 1080 shot and the GIF</b></summary>
 
 After the [quick start](#quick-start), use Node.js and Playwright from the checkout. Choose a new destination directory. The generator writes the illustrated JPEG sequence and project locally.
 
@@ -46,6 +45,15 @@ rotoisfun preview coast-run/coast.roto --frame 1007 --view overlay --output arch
 rotoisfun export coast-run/coast.roto --channel paint --output delivery/paint.mask
 ```
 
+With FFmpeg on PATH, rebuild the loop. Each pass runs temporal checks before the GIF is assembled. Choose a new filename if the output already exists.
+
+```sh
+node examples/showcase/reel.cjs coast-run/coast.roto coast-run/reel.gif
+node examples/showcase/check-reel.cjs coast-run/coast.roto coast-run/reel.gif
+```
+
+The [motion check](examples/showcase/check-reel.cjs) decodes the final GIF and compares each matte's center of coverage with the authored motion across all 49 frames. The demo car translates as a rigid unit, so this gives us a known reference. The check fails at a deviation of 0.1 displayed pixels or more. It measures whole-matte motion and can miss local edge defects.
+
 </details>
 
 ## Quick start
@@ -62,6 +70,16 @@ rotoisfun serve demo.roto
 
 Open the private local URL printed by the server. Scrub the timeline, drag a tangent and save. Switch to **Matte** to see the Rust render. The [workspace guide](docs/workspace.md) covers drawing, point selection, transforms, retiming, undo and stale saves.
 
+### Inside the workspace
+
+These screenshots show *Coast Run* in the local editor. Select an image to inspect the full-resolution view.
+
+[![Car 27 in the rotoisfun workspace at frame 1025, with the bodywork spline selected and its animation keys below](docs/images/coast-run.png)](docs/images/coast-run.png)
+
+| [![Wheel arch and hood close-up with Bézier handles and adjacent key poses](docs/images/coast-detail.png)](docs/images/coast-detail.png) | [![Isolated white bodywork matte with black window and wheel openings](docs/images/coast-matte.png)](docs/images/coast-matte.png) |
+| --- | --- |
+| **1007 · Check the curve**<br>Blue and orange show the neighboring keys. Look for drift where the arch meets the tire. | **1025 · Check the split**<br>Isolate `paint`. The glass and tires have their own channels, so the openings stay black. |
+
 ## Connect an agent
 
 Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the shot and a brief. The agent makes the creative decisions. The [roto practice guide](skills/rotoisfun/references/roto-practice.md) covers shape breakdown, occlusions, motion blur, edge checks and when to ask for review.
@@ -72,7 +90,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Read just enough geometry | `inspect` returns a shot summary or one shape sampled at a frame. |
 | Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
 | Get a first pass | `track` follows a patch, `assist` runs a registered helper and `trace` fits an outline to a mask. |
-| Check the result | `qc` flags coverage changes. Review edges over black and white, then `render` or `export`. |
+| Check the result | `qc` flags coverage changes, position jumps and local edge flicker. Review edges over black and white before delivery. |
 
 ### Codex
 
@@ -133,9 +151,22 @@ rotoisfun preview shot.roto --view overlay --frame 1005 --max 0 --samples 8 --ou
 rotoisfun qc shot.roto --channel hero --samples 8
 ```
 
-Review and refine the full shot before exporting. A coverage scan flags suspicious changes. It cannot recognize a wrong subject, matte chatter or missed hair.
+Review and refine the full shot before exporting. A stable matte can still follow the wrong subject or miss fine detail.
 
 </details>
+
+## Temporal stability
+
+A matte can jump a pixel and keep exactly the same area. `qc` checks the motion of the silhouette, looks for local changes that reverse on the next frame and flags one-frame flashes or dropouts. Inspect the reported frame and its neighbors against the plate.
+
+```sh
+rotoisfun qc demo.roto --channel ring --samples 8 --shutter 0.5
+rotoisfun render demo.roto --format exr --channel ring --output demo-exr --samples 8 --shutter 0.5 --check-temporal
+```
+
+**`--check-temporal`** checks every delivered plane before publishing the directory. A wobble in the glass can hide inside a perfect car silhouette. For a multichannel EXR, a warning on any split or the combined alpha stops the render. The MCP equivalent is `"check_temporal": true`.
+
+For verified chatter in densely keyed splines, [`stabilize`](docs/temporal.md#correct-a-dense-track) lets you pin approved poses and limit corrections in pixels. Review the result at speed. Deliberate reversals can trigger warnings, and a slow drift can pass. See [what the checks measure](docs/temporal.md).
 
 ## Helpers and model downloads
 

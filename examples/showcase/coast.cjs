@@ -16,9 +16,10 @@ const shell = [
   [770, 353, -107, 22, 72, -15], [974, 346, -65, -12, 93, 17],
   [1263, 493, -86, -43, 82, 9], [1539, 533, -63, -23, 55, 20],
   [1733, 660, -70, -67, 11, 11], [1750, 703, -2, -15], [1756, 745],
-  [1592, 772], [1596, 714, 0, 0, 0, -89], [1437, 555, 90, 0, -90, 0],
-  [1278, 714, 0, -89], [1279, 790], [637, 790], [636, 713, 0, 0, 0, -91],
-  [473, 550, 93, 0, -93, 0], [310, 713, 0, -91], [309, 750], [191, 713],
+  // The wheel wells overlap the upper tire edges by four plate pixels.
+  [1592, 772], [1592, 714, 0, 0, 0, -86], [1437, 559, 86, 0, -86, 0],
+  [1282, 714, 0, -86], [1279, 790], [637, 790], [632, 713, 0, 0, 0, -88],
+  [473, 554, 88, 0, -88, 0], [314, 713, 0, -88], [309, 750], [191, 713],
   [164, 646], [187, 638], [182, 567]
 ];
 const glass = [
@@ -30,17 +31,22 @@ function tire(x, y, r) {
   return [[x,y-r,-d,0,d,0],[x+r,y,0,-d,0,d],
           [x,y+r,d,0,-d,0],[x-r,y,0,d,0,-d]];
 }
+// Inset the holdout behind the glass. Two half-covered edge samples
+// composited over each other would leave a translucent line in the union.
+const opening = glass.map(([x,y,...handles]) => [
+  909 + (x-909)*0.955, 439 + (y-439)*0.955, ...handles.map(v => v*0.955)
+]);
 const layers = [
   ["Bodywork", "paint", shell],
   ["Rear slick", "wheels", tire(473, 713, 163)],
   ["Front slick", "wheels", tire(1437, 714, 159)],
-  ["Window cutout", "paint", glass, "subtract"],
+  ["Window cutout", "paint", opening, "subtract"],
   ["Side glass", "glass", glass]
 ];
-// Spaced poses for a tracking camera easing alongside the car.
+// Keep the full silhouette in frame as the camera eases alongside the car.
 const poses = [
-  [0,-179,0],[6,-114,-8],[13,-43,3],[18,-16,-4],[24,0,0],
-  [30,8,-3],[36,37,5],[42,92,-7],[48,171,2]
+  [0,-134,0],[6,-114,-8],[13,-43,3],[18,-16,-4],[24,0,0],
+  [30,8,-3],[36,37,5],[42,92,-7],[48,137,2]
 ];
 function geometry(knots, dx, dy) {
   return knots.map(([x,y,a=0,b=0,c=0,d=0]) => ({
