@@ -4,8 +4,10 @@ mod band;
 mod inference;
 mod overlay;
 mod polish;
+mod solve;
 mod stabilize;
 mod timeline;
+pub use solve::{Settings, Solve};
 
 use crate::{
     api::Run,
@@ -129,6 +131,13 @@ enum Pass {
     },
     Detail {
         channel: String,
+        #[serde(default)]
+        band: Band,
+    },
+    /// Run an independent plate helper (e.g. RVM) without a trimap. Save the
+    /// unblended estimate so confidence windows can be retuned offline.
+    Estimate {
+        inference: Helper,
         #[serde(default)]
         band: Band,
     },
@@ -297,6 +306,12 @@ impl Job<'_> {
                 Pass::Guided { smooth } => smooth.validate()?,
                 Pass::Native { smooth, .. } => smooth.validate()?,
                 Pass::Model { inference, .. } => inference.validate(self, &catalog, true)?,
+                Pass::Estimate { inference, .. } => {
+                    inference.validate(self, &catalog, false)?;
+                    if let Some(seed) = &inference.seed {
+                        names.push(seed);
+                    }
+                }
                 Pass::Detail { channel, .. } => names.push(channel),
                 _ => {}
             }
@@ -416,7 +431,12 @@ impl Job<'_> {
 }
 
 impl Run for Refine {
-    fn run(mut self) -> Result<Value> {
+    fn run(self) -> Result<Value> {
+        self.bake(None)
+    }
+}
+impl Refine {
+    fn bake(mut self, solve: Option<solve::Review>) -> Result<Value> {
         let start = Instant::now();
         let mut p = store::load(&self.project)?;
         if let Some(rev) = self.revision {
@@ -446,6 +466,9 @@ impl Run for Refine {
         }
         .check(&self.base)?;
         let mut tracking = vec![];
+        if let Some(s) = &solve {
+            s.stage("tracking splines");
+        }
         let mut stops = self.recipe.cuts.clone();
         for [start, end] in &self.recipe.absent {
             stops.insert(*start);
@@ -478,11 +501,22 @@ impl Run for Refine {
         )?;
         let mut stages = vec![];
         let mut log = BufWriter::new(File::create(dir.join("frames.jsonl"))?);
+        if let Some(s) = &solve {
+            s.stage("selecting subject and preparing alpha");
+        }
         let selection = job.prepare(&self.base, &mut stages, &mut log)?;
         let mut input = "prepared".to_owned();
         let mut passes = vec![];
         for (i, pass) in self.recipe.passes.iter().enumerate() {
             let name = format!("pass{:02}", i + 1);
+            if let Some(s) = &solve {
+                let label = match pass {
+                    Pass::Model { .. } => "trimap inference",
+                    Pass::Estimate { .. } => "independent inference",
+                    _ => "local alpha",
+                };
+                s.stage(format!("{name} · {label}"));
+            }
             let report = pass
                 .run(&job, &input, &name, &mut stages, &mut log)
                 .with_context(|| format!("refinement pass {}", i + 1))?;
@@ -490,12 +524,20 @@ impl Run for Refine {
             stages.push(name.clone());
             input = name;
         }
-        let stats = job.finish(&input, &mut stages, &mut log)?;
+        if let Some(s) = &solve {
+            s.stage("finishing and checking temporal stability");
+        }
+        let stats = job.finish(
+            &input,
+            &mut stages,
+            &mut log,
+            solve.as_ref().is_some_and(|s| s.repair),
+        )?;
         log.flush()?;
         drop(log);
         job.project("stages.roto", &stages)?;
         job.project("refined.roto", &["final".into()])?;
-        let report = json!({
+        let mut report = json!({
             "project":output.join("refined.roto"),"stages_project":output.join("stages.roto"),
             "tracked":output.join("tracked.roto"),"source":output.join("final/matte.####.png"),
             "component":"luma","revision":p.revision,"base":self.base,
@@ -509,6 +551,10 @@ impl Run for Refine {
             "samples":self.recipe.samples,"shutter":self.recipe.shutter,
             "frame_log":output.join("frames.jsonl"),"elapsed_ms":start.elapsed().as_millis()
         });
+        if let Some(review) = solve {
+            report["solve"] = review.run(&job, &output, &report)?;
+            report["elapsed_ms"] = json!(start.elapsed().as_millis());
+        }
         fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
         ensure!(
             !output.try_exists()? && !output.is_symlink(),

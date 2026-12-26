@@ -8,6 +8,8 @@ If unknown, ask which shots folder and inference backend I prefer. Offer
 offline tools, a local model, my ComfyUI server, or a hosted matte API.
 For tracked selections offer SAM 2.1 or SAM 3. For fine edges, show me how
 to inspect a trimap and test native refinement, ViTMatte or MEMatte.
+For whole-person hair, offer SAM 2.1, ViTMatte and recurrent RVM together.
+Test a planned solve, motion evidence, a before/after GIF and verified PNGs.
 Offer GNM or MediaPipe if I need a face solve.
 Configure my choice and connect stdio MCP to that shots folder. Preserve
 my other client settings and keep credentials in my environment.
@@ -28,6 +30,7 @@ or inference. Tell me what passed and what still needs setup.
   <a href="#connect-an-agent">MCP &amp; CLI</a> &nbsp;·&nbsp;
   <a href="docs/workspace.md">Spline editor</a> &nbsp;·&nbsp;
   <a href="#plan-the-shot">Shot planning</a> &nbsp;·&nbsp;
+  <a href="#from-a-brief-to-a-matte">Automated solve</a> &nbsp;·&nbsp;
   <a href="#motion-tracking">Tracking</a> &nbsp;·&nbsp;
   <a href="#portrait-studies">Portraits</a> &nbsp;·&nbsp;
   <a href="#staged-refinement">Refinement</a> &nbsp;·&nbsp;
@@ -82,6 +85,48 @@ node examples/showcase/check-reel.cjs coast-run/coast.roto coast-run/reel.gif
 The [motion check](examples/showcase/check-reel.cjs) decodes the final GIF and compares each matte's center of coverage with the authored motion across all 49 frames. The demo car translates as a rigid unit, so this gives us a known reference. The check fails at a deviation of 0.1 displayed pixels or more. It measures whole-matte motion and can miss local edge defects.
 
 </details>
+
+## From a brief to a matte
+
+> Isolate the person, including loose curls and the shirt. Keep the little gaps where the wall shows through. Check any flicker against the source, then show me the before and after at 4×.
+
+[![A moving curl at 2×. The binary SAM 2.1 selection fills the ringlets. The final alpha resolves the single strands and the gaps between them.](docs/images/curls-solve.gif)](docs/images/curls-solve.gif)
+
+**70 frames · 1920 × 1080 · 25 fps** &nbsp; [Shot study](docs/refinement-test.md) · [MCP recipe](skills/rotoisfun/references/solve.md) · [Local RVM setup](docs/rvm.md)
+
+The agent looks at the shot, identifies the subject and chooses a clear reference frame. On this [daylight portrait by Ivan S](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/), SAM 2.1 tracked the person in both directions. ViTMatte recovered fractional coverage in a moving trimap. A separate recurrent RVM estimate helped inside the dense hair. An animated mask reduced its weight on the free spiral.
+
+### Four trouble spots at 4×
+
+[![Previous matte and fresh three-model matte at the four review frames. Each amber marker identifies the frame under review.](docs/images/curls-four.gif)](docs/images/curls-four.gif)
+
+**Watch the opening inside the curl at 1012 and 1054.** These windows compare the previous MediaPipe and RVM matte with the fresh three-model result. The same independent OpenCV DIS check counted **118 → 22** large motion-aligned pixel deviations across the shot. Three of the four original cautions cleared. **1038 stayed uncertain**. The upper loop moved about 7.5 pixels between frames, and the neighboring plate frames supported that movement. We kept it.
+
+<details>
+<summary><b>Isolate the temporal corrections · half speed · 10× difference</b></summary>
+
+[![The same three-model estimate before stabilization and after bounded repair. Amber shows changes amplified ten times.](docs/images/curls-temporal.gif)](docs/images/curls-temporal.gif)
+
+Only the temporal stages change between these two views. The new blend had 49 frames with dense pulses before cleanup and zero after. The temporal passes preserved the 50% contour and both endpoints. These are consistency measurements on one shot. See the [QC method and limitations](docs/refinement-test.md).
+
+</details>
+
+### Give the agent the job
+
+After `assess`, visual review and `plan` with `output:"plan.json"`, send this example to MCP `solve`. Replace the reference and box with plate coordinates for the actual person. Register all three helpers first. Use `dry_run:true` to validate routing before inference.
+
+```json
+{
+  "project":"shot.roto", "revision":0, "plan":"plan.json",
+  "target":"person", "base":"selector", "output":"work/v1",
+  "settings":{
+    "portrait":true,
+    "selector":{"helper":"sam2","options":{"frame":1053,"box":[223,62,1650,1078]}}
+  }
+}
+```
+
+For long jobs call `submit_solve` with the same arguments, then poll `solve_status` on that server. The [artist skill](skills/rotoisfun/SKILL.md) explains when to use a spline, keyer or sky selection instead. `solve` carries cuts and absences into the bake. It returns an editable project, stage mattes, a review candidate and evidence for the agent to inspect. Use `review_gif` to show the changes and `render` with `verify:true` to read back every PNG16 alpha.
 
 ## Plan the shot
 
@@ -174,7 +219,7 @@ rotoisfun qc review/edge/refined.roto --motion-aware
 
 The GIF uses an existing MediaPipe selector and RVM detail channel on the [daylight portrait](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/). Across 68 three-frame windows, [independent motion checks](examples/check_motion_qc.py) counted **1,118 → 142** large alpha deviations after stabilization. A separate conservative QC repair reduced that to **118**. Neither step moved a sample across 50% coverage. Four peaks still needed review. These measurements describe consistency on one shot.
 
-We also ran a fresh **SAM 2.1 → ViTMatte → RVM** solve at full resolution over three frames. The [test notes](docs/refinement-test.md) cover the model settings, the cost of global hole filling and how to repeat the checks.
+The [test notes](docs/refinement-test.md) follow the three-frame test through the full 70-frame solve, including the cost of global hole filling and how to repeat the checks.
 
 ### Combining model outputs
 
@@ -245,6 +290,8 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Measure motion | `trackers` lists native methods. `track_points` probes landmarks. `track` propagates one or more Béziers and reports uncertain frames. |
 | Get a mask | `assist` runs a registered helper or model profile and `trace` fits an outline to its result. |
 | Track and refine | `refine` runs ordered passes with editable tracks, trimap previews, edge stabilization and final composites. See `guide refinement` and `schema recipe`. |
+| Automate a planned target | `solve` runs a material-specific recipe. Use `submit_solve` and `solve_status` for background work. See `guide solve` and `schema solve`. |
+| Compare versions | [`evidence`](docs/evidence.md) measures matched samples and checks four neighbors. [`review_gif`](docs/review-gif.md) exports moving crops and marked QC windows. |
 | Combine models | `fuse` writes a new matte, disagreement maps and a trimap. Use `guide fusion` to choose controls. |
 | Project a cleanup | `surface` accepts a saved mesh or a registered solver. Use `guide surface` to interpret the camera and data passes. |
 | Check the result | Start with `matte_check` and `{"all":true,"compact":true}`. Use `preview` on a full-resolution crop and `qc` to expand temporal warnings. |
@@ -280,7 +327,7 @@ Use absolute paths to the installed executable and shot directory. This example 
 }
 ```
 
-Clients without a skill loader can call `guide` with `workflow`, `shot-planning`, `tools`, `tracking`, `matte-qc`, `fusion`, `refinement`, `surface` or `practice` as the section.
+Clients without a skill loader can call `guide` with `workflow`, `shot-planning`, `solve`, `evidence`, `review-gif`, `tools`, `tracking`, `matte-qc`, `fusion`, `refinement`, `surface` or `practice` as the section.
 
 </details>
 
@@ -395,6 +442,7 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 | `corridorkey2` | Green or blue screen, soft alpha, optional hints | [Setup](docs/corridorkey.md) · [CorridorKey 2.0 weights](https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main) |
 | `vitmatte` | Edge coverage from a plate and trimap | [Setup](docs/vitmatte.md) · [Small model](https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main) |
 | `mematte` | High-resolution trimap refinement with a tiled decoder | [Setup](docs/mematte.md) · [MEMatte weights](https://github.com/linyiheng123/MEMatte#results) |
+| `rvm` | Recurrent whole-person video alpha, separate detail estimate | [Local ONNX setup](docs/rvm.md) · [RVM weights](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0) |
 | `surface` solvers | Perspective GNM or orthographic MediaPipe | [GNM Head and GLR](docs/gnm.md) · [MediaPipe](docs/face-mesh.md) |
 | `comfy-birefnet` | Foreground extraction through ComfyUI | [Setup](docs/backends.md) · [BiRefNet v2 weights](https://huggingface.co/Comfy-Org/BiRefNet-v2/tree/main/background_removal) |
 | External masks | Import PNG or RGBA EXR sequences | [MatAnyone 2](https://github.com/pq-yang/MatAnyone2) · [Sammie-Roto](https://github.com/Zarxrax/Sammie-Roto) · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
@@ -435,7 +483,7 @@ rotoisfun render demo.roto --output delivery/png --format png --channel ring
 rotoisfun render demo.roto --output delivery/splits --format png-splits
 ```
 
-**Check the handoff.** Keep generated media beside the scripts. A standalone `.mask` carries vectors only. Feather is approximate, XOR needs rebuilding in Flame and host motion blur needs setup. Compare with the rendered EXRs. Tests cover generated files and simulated hosts. Live validation in Flame and Nuke is still pending. The portrait studies used local RVM and MediaPipe models. The SAM and CorridorKey adapters need separate checkpoint validation.
+**Check the handoff.** Keep generated media beside the scripts. A standalone `.mask` carries vectors only. Feather is approximate, XOR needs rebuilding in Flame and host motion blur needs setup. Compare with the rendered EXRs. Tests cover generated files and simulated hosts. Live validation in Flame and Nuke is still pending. The portrait studies used local MediaPipe, SAM 2.1 Hiera-Tiny, ViTMatte Small and RVM models. Other checkpoints and CorridorKey need separate validation.
 
 ## Parallel jobs and project files
 

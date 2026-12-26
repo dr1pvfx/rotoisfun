@@ -280,6 +280,13 @@ pub struct Render {
     #[arg(long)]
     #[serde(default)]
     check_temporal: bool,
+    /// Decode every written PNG16 and check the delivered alpha against rendered coverage.
+    #[arg(long)]
+    #[serde(default)]
+    verify: bool,
+    /// Record the reason for rendering after a manual review of temporal flags.
+    #[arg(long)]
+    review_reason: Option<String>,
 }
 impl Run for Render {
     fn run(self) -> Result<Value> {
@@ -292,6 +299,16 @@ impl Run for Render {
             "choose png, png-splits or exr"
         );
         let out = resolve(&self.output)?;
+        ensure!(
+            !self.verify || self.format != "exr",
+            "verify supports png and png-splits"
+        );
+        if let Some(reason) = &self.review_reason {
+            ensure!(
+                !self.check_temporal && !reason.trim().is_empty() && reason.len() <= 4096,
+                "use review_reason only after manual review, without check_temporal (1..4096 bytes)"
+            );
+        }
         ensure!(!out.exists(), "choose a new output directory");
         let parent = out.parent().context("missing parent")?;
         fs::create_dir_all(parent)?;
@@ -314,11 +331,37 @@ impl Run for Render {
             }
         }
         let start = Instant::now();
+        let verify = |path: &std::path::Path, plane: &[f32]| -> Result<()> {
+            if !self.verify {
+                return Ok(());
+            }
+            let file = image::open(path)?;
+            ensure!(
+                (file.width(), file.height()) == (p.width, p.height),
+                "unexpected saved dimensions"
+            );
+            let (values, stride) = match &file {
+                image::DynamicImage::ImageRgba16(img) if !split => (img.as_raw(), 4),
+                image::DynamicImage::ImageLuma16(img) if split => (img.as_raw(), 1),
+                _ => bail!("unexpected PNG format at {}", path.display()),
+            };
+            ensure!(
+                values
+                    .chunks_exact(stride)
+                    .zip(plane)
+                    .all(|(px, &a)| px[stride - 1] == (a * 65535. + 0.5) as u16),
+                "saved alpha differs from render at {}",
+                path.display()
+            );
+            Ok(())
+        };
         let encode = |f: i32, frame: &render::Frame| {
             if split {
                 let name = format!("matte.{f:04}.png");
                 for channel in &folders {
-                    frame.gray_png(&temp.path().join(channel).join(&name), channel)?;
+                    let path = temp.path().join(channel).join(&name);
+                    frame.gray_png(&path, channel)?;
+                    verify(&path, frame.plane(channel)?)?;
                 }
                 return Ok(());
             }
@@ -326,7 +369,11 @@ impl Run for Render {
             match (self.format.as_str(), &self.channel) {
                 ("exr", None) => frame.exr(&dest),
                 ("exr", Some(c)) => frame.exr_channel(&dest, c),
-                _ => frame.png(&dest, self.channel.as_deref().unwrap_or("alpha")),
+                _ => {
+                    let c = self.channel.as_deref().unwrap_or("alpha");
+                    frame.png(&dest, c)?;
+                    verify(&dest, frame.plane(c)?)
+                }
             }
         };
         let mut checked = Vec::new();
@@ -368,11 +415,26 @@ impl Run for Render {
                     })?
             }
         }
+        let verified_files = if self.verify {
+            (last - first + 1) as usize * folders.len().max(1)
+        } else {
+            0
+        };
+        if let Some(reason) = self.review_reason {
+            fs::write(
+                temp.path().join("review.json"),
+                serde_json::to_vec_pretty(&json!({
+                    "first":first,"last":last,"revision":p.revision,"channel":self.channel,
+                    "samples":self.samples,"shutter":self.shutter,"verified_files":verified_files,
+                    "reason":reason,"check_temporal":false
+                }))?,
+            )?;
+        }
         ensure!(!out.exists(), "output appeared during render");
         fs::rename(temp.path(), &out)?;
         let elapsed = start.elapsed().as_secs_f64();
         Ok(
-            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"seconds":elapsed,"temporally_checked":checked,"split_folders":folders,"frames_per_second":(last-first+1) as f64/elapsed}),
+            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"verified_files":verified_files,"seconds":elapsed,"temporally_checked":checked,"split_folders":folders,"frames_per_second":(last-first+1) as f64/elapsed}),
         )
     }
 }
@@ -551,7 +613,7 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, shot-planning, practice, tracking, matte-qc, fusion, refinement, surface or tools
+    /// workflow, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools
     section: Option<String>,
 }
 impl Run for Guide {
@@ -565,10 +627,13 @@ impl Run for Guide {
             "matte-qc" => include_str!("../docs/matte-qc.md"),
             "fusion" => include_str!("../docs/fusion.md"),
             "refinement" => include_str!("../docs/refinement.md"),
+            "solve" => include_str!("../skills/rotoisfun/references/solve.md"),
+            "evidence" => include_str!("../docs/evidence.md"),
+            "review-gif" => include_str!("../docs/review-gif.md"),
             "surface" => include_str!("../docs/surface.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
             _ => bail!(
-                "choose workflow, shot-planning, practice, tracking, matte-qc, fusion, refinement, surface or tools"
+                "choose workflow, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools"
             ),
         };
         Ok(json!({"section":section,"markdown":text}))

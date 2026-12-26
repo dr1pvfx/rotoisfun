@@ -2,6 +2,7 @@
   "helpers": [
     {"name":"chroma","use":"Built-in green or blue dominance key. No weights.","options":{"screen":"green","low":0.03,"high":0.38}},
     {"name":"guided","use":"Edge-aware luma refinement. Mutes the input raster on success.","options":{"raster":"rough","radius":5,"epsilon":0.001}},
+    {"name":"rvm","use":"Recurrent human alpha from a local FP32 ONNX model. Use assist or an estimate pass. Resets on cuts.","code":"https://github.com/PeterL1n/RobustVideoMatting","weights":"https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx","options":{"warmup":3}},
     {"name":"vitmatte","use":"Refine a registered three-level trimap with the plate. Supply a grayscale raster ID.","code":"https://github.com/hustvl/ViTMatte","weights":"https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main","options":{"trimap":"guide"}},
     {"name":"mematte","use":"Local MEMatte edge refinement with a tiled decoder. Supply a three-level trimap raster ID. Check checkpoint terms before production.","code":"https://github.com/linyiheng123/MEMatte","weights":"https://github.com/linyiheng123/MEMatte#results","options":{"trimap":"guide"}},
     {"name":"sam3","use":"Bidirectional text-prompted tracking with optional frame, instance indices and score_threshold.","code":"https://github.com/facebookresearch/sam3","weights":"https://huggingface.co/facebook/sam3/tree/main","options":{"text":"red bicycle"}},

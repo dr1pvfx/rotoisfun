@@ -218,6 +218,9 @@ fn route(s: &Span, available: &Value) -> Value {
             actions.push("Use tracked selection shapes or import a matching selector.");
         }
         if !screen {
+            if s.subject == Subject::Hair && has("rvm") {
+                actions.push("For a whole person, try solve with a trimap refiner and independent RVM detail. Protect isolated strands and inspect gaps. Keep people models off unrelated targets.");
+            }
             if has("vitmatte") {
                 actions.push("Test a refine model pass with vitmatte. Inspect the trimap overlay and weak guides before widening the band.");
             }
@@ -314,7 +317,8 @@ impl Run for Plan {
             dismissed.is_empty(),
             "dismissed contains non-candidates: {dismissed:?}"
         );
-        let report = json!({"assessment":self.assessment,"revision":p.revision,"first":p.first,"last":p.last,
+        let report = json!({"assessment":store::resolve(&self.assessment)?,"assessment_id":index.id,
+            "revision":p.revision,"first":p.first,"last":p.last,
             "targets":self.labels.targets.len(),"intervals":results,"needs_review":needs_review,
             "cuts":self.labels.cuts,"dismissed":self.labels.dismissed,"helpers":available,
             "next":"Resolve review intervals before solving. Test trackers and model readiness. Keep methods stable across continuous motion. Check every split with matte_check and qc."});
@@ -331,4 +335,118 @@ impl Run for Plan {
         }
         Ok(report)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Profile {
+    Rigid,
+    Deforming,
+    Hair,
+    Glass,
+    Sky,
+    Green,
+    Blue,
+    Absent,
+}
+
+pub(crate) struct Selection {
+    pub profile: Profile,
+    pub cuts: BTreeSet<i32>,
+    pub absent: Vec<[i32; 2]>,
+}
+
+/// Read only the visual decisions. Never take model names, options or commands
+/// from the file. Allow new spline revisions on an unchanged, assessed plate.
+pub(crate) fn reviewed(
+    path: &std::path::Path,
+    p: &crate::model::Project,
+    target: &str,
+    first: i32,
+    last: i32,
+) -> Result<Selection> {
+    #[derive(Deserialize)]
+    struct Saved {
+        assessment: PathBuf,
+        assessment_id: String,
+        cuts: BTreeSet<i32>,
+        dismissed: BTreeSet<i32>,
+        intervals: Vec<Interval>,
+    }
+    #[derive(Deserialize)]
+    struct Interval {
+        target: String,
+        visual: Span,
+    }
+    let plan: Saved = serde_json::from_slice(&super::read_limited(path, 32 * 1024 * 1024)?)
+        .context("use the JSON output of plan from this version")?;
+    let index = Index::load(&plan.assessment)?;
+    ensure!(
+        plan.assessment_id == index.id
+            && p.source.as_ref() == Some(&index.source)
+            && (p.first, p.last, [p.width, p.height]) == (index.first, index.last, index.size),
+        "plan and assessment must match this plate and full range"
+    );
+    let spans: Vec<_> = plan
+        .intervals
+        .into_iter()
+        .filter(|v| v.target == target)
+        .map(|v| v.visual)
+        .collect();
+    ensure!(!spans.is_empty(), "target {target:?} missing in plan");
+    let labels = Labels {
+        targets: BTreeMap::from([(target.to_owned(), spans)]),
+        cuts: plan.cuts,
+        dismissed: plan.dismissed,
+    };
+    labels.validate(&index)?;
+    for n in 1..=index.pages {
+        for row in index.read_page(&plan.assessment, n)?.frames {
+            ensure!(
+                !row.signals.cut_candidate
+                    || labels.cuts.contains(&row.frame)
+                    || labels.dismissed.contains(&row.frame),
+                "unresolved cut at {}",
+                row.frame
+            );
+        }
+    }
+    let mut profile = Profile::Absent;
+    let mut absent = vec![];
+    for span in &labels.targets[target] {
+        let (a, b) = (span.first.max(first), span.last.min(last));
+        if a > b {
+            continue;
+        }
+        let next = match (span.subject, span.screen) {
+            (Subject::Absent, _) => {
+                absent.push([a, b]);
+                continue;
+            }
+            (Subject::Uncertain, _) | (_, Screen::Uncertain) => {
+                anyhow::bail!("resolve visual classification at {a}..{b} first")
+            }
+            (_, Screen::Green) => Profile::Green,
+            (_, Screen::Blue) => Profile::Blue,
+            (Subject::Hair, _) => Profile::Hair,
+            (Subject::Rigid, _) => Profile::Rigid,
+            (Subject::Deforming, _) => Profile::Deforming,
+            (Subject::Glass, _) => Profile::Glass,
+            (Subject::Sky, _) => Profile::Sky,
+        };
+        ensure!(
+            profile == Profile::Absent || profile == next,
+            "method changes at {a}. Solve separate first/last ranges for each material or backing"
+        );
+        profile = next;
+    }
+    Ok(Selection {
+        profile,
+        absent,
+        cuts: labels
+            .cuts
+            .into_iter()
+            .filter(|&f| f > first && f <= last)
+            .collect(),
+    })
 }

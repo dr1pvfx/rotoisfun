@@ -5,6 +5,7 @@ mod plan;
 mod sheet;
 
 pub use plan::Plan;
+pub(crate) use plan::{Profile, reviewed};
 
 use crate::{api::Run, media, model::Project, store};
 use anyhow::{Context, Result, ensure};

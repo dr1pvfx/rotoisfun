@@ -67,7 +67,7 @@ impl Helper {
             ensure!(
                 !matches!(
                     self.helper.as_str(),
-                    "sam2" | "sam3" | "corridorkey2" | "guided" | "chroma"
+                    "sam2" | "sam3" | "corridorkey2" | "guided" | "chroma" | "rvm"
                 ),
                 "expected a trimap refiner, not a selector helper"
             );
@@ -295,6 +295,25 @@ impl Helper {
                 job.write(out, f, &full)?;
             } else {
                 job.write(out, f, &local)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Helper {
+    pub(super) fn check_screen(&self, screen: Option<&str>) -> Result<()> {
+        if matches!(self.helper.as_str(), "chroma" | "corridorkey2") {
+            let expected = screen.context("screen key requires a confirmed green or blue plan")?;
+            if self.helper == "chroma" {
+                ensure!(
+                    self.options
+                        .get("screen")
+                        .and_then(Value::as_str)
+                        .unwrap_or("green")
+                        == expected,
+                    "chroma color disagrees with the reviewed backing"
+                );
             }
         }
         Ok(())

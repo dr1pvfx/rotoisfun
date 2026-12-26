@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zlib
 
 
@@ -90,7 +91,8 @@ def check(args, root):
                                        "clientInfo": {"name": "rotoisfun-smoke", "version": "1"}})
             rpc("notifications/initialized", {}, notify=True)
             tools = {t["name"] for t in rpc("tools/list", {})["tools"]}
-            require({"models", "assess", "assess_page", "plan", "assist", "refine", "matte_check", "render"} <= tools,
+            require({"models", "assess", "assess_page", "plan", "assist", "refine", "matte_check", "render",
+                     "solve", "submit_solve", "solve_status", "evidence", "review_gif"} <= tools,
                     "MCP server is missing required tools")
             require(set(call("models")["available"]) == set(available),
                     "CLI and MCP registrations differ")
@@ -110,6 +112,30 @@ def check(args, root):
             require(decision["method"] == "manual_keys" and decision["key"]["helper"] == keyer,
                     "Unexpected synthetic shot plan")
             require(json.loads((root / "plan.json").read_text()) == plan, "Saved plan differs")
+            for section in ("solve", "evidence", "review-gif"):
+                require(len(call("guide", section=section)["markdown"]) > 300, "Missing " + section)
+            job = dict(project=project, plan="plan.json", revision=shot["revision"],
+                       target="square", output="planned")
+            require(call("solve", **job, dry_run=True)["selector"] == "chroma",
+                    "Native solve must stay offline when no helper is requested")
+            ticket = call("submit_solve", **job)
+            while True:
+                status = call("solve_status", job=ticket["job"])
+                if status["state"] != "running":
+                    break
+                time.sleep(0.1)
+            require(status["state"] == "completed", status.get("error", "No completed job"))
+            review = status["result"]["solve"]
+            require(review["profile"] == "green" and review["evidence"]["changed"] == 0,
+                    "Unexpected changes on the still")
+            evidence = call("evidence", project=review["candidate"], reference=review["before"])
+            require(evidence["summary"]["checked_windows"] == 0, "One still has no motion windows")
+            gif = call("review_gif", project=review["candidate"], reference=review["before"],
+                       output="demo.gif", crop=[100, 100, 80, 80], zoom=3, gain=10)
+            require(gif["frames"] == 1 and not gif["plate"] and
+                    (root / "demo.gif").read_bytes().startswith(b"GIF"), "Bad local review GIF")
+            verified = call("render", project=review["candidate"], output="verified", verify=True)
+            require(verified["verified_files"] == 1, "Missing PNG verification")
             result = call("assist", project=project, revision=shot["revision"],
                           helper="chroma", id="square", channel="square")
             stats = call("matte_check", project=project, channel="square")
@@ -127,6 +153,8 @@ def check(args, root):
             require(abs(final_area - area) <= 1, f"Native edge fit changed the square area to {final_area}")
             report = {"binary": command[0], "protocol": hello["protocolVersion"],
                       "available": available, "planned_keyer": keyer, "chroma_pixels": area,
+                      "background_solve": status["state"], "verified_files": verified["verified_files"],
+                      "gif_frames": gif["frames"],
                       "refined_pixels": final_area, "probe": None}
             if args.probe:
                 result = call("assist", project=project, revision=result["revision"],
@@ -141,7 +169,8 @@ def check(args, root):
                     require(frame["comparison"]["max_error"] == 0,
                             "Probe output does not match the red square pixel-for-pixel")
                     report["probe"]["exact_square"] = True
-            call("render", project=project, output="render", format="png-splits")
+            splits = call("render", project=project, output="render", format="png-splits", verify=True)
+            require(splits["verified_files"] == 1 + len(result["channels"]), "Unverified splits")
             for channel in result["channels"] + ["alpha"]:
                 png = (root / "render" / channel / "matte.1001.png").read_bytes()
                 require(png[16:26] == struct.pack(">IIBB", 512, 512, 16, 0),

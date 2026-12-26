@@ -91,10 +91,11 @@ class VitMatteForImageMatting:
 """)
 
     def solve(self, **env):
+        inherited = {k: v for k, v in os.environ.items() if not k.startswith("ROTOISFUN_VITMATTE_")}
         return subprocess.run(
             [sys.executable, "-B", str(ADAPTER)], input=json.dumps(self.request), text=True,
             capture_output=True, env={
-                **os.environ, "PYTHONPATH": str(self.work), "ROTOISFUN_ROOT": str(self.shot),
+                **inherited, "PYTHONPATH": str(self.work), "ROTOISFUN_ROOT": str(self.shot),
                 "ROTOISFUN_VITMATTE_DEVICE": "cpu", "ROTOISFUN_VITMATTE_MODEL": str(self.work),
                 **env,
             }
@@ -148,6 +149,45 @@ class VitMatteForImageMatting:
 
     def test_invalid_prediction_fails_closed(self):
         self.assert_rejected("Invalid ViTMatte result", BAD_MODEL="1")
+
+    def test_acceleration_is_opt_in_and_bounded(self):
+        self.assert_rejected("HEADS_PER_CHUNK", ROTOISFUN_VITMATTE_HEADS_PER_CHUNK="-1")
+        self.assert_rejected("DEVICE=mps", ROTOISFUN_VITMATTE_HEADS_PER_CHUNK="2")
+        self.assert_rejected("MEMORY_FRACTION", ROTOISFUN_VITMATTE_DEVICE="mps",
+                             ROTOISFUN_VITMATTE_MPS_MEMORY_FRACTION="0")
+
+
+@unittest.skipUnless(all(find_spec(p) for p in ("torch", "transformers")), "needs Torch and Transformers")
+class ChunkedAttention(unittest.TestCase):
+    def test_complete_heads_and_partial_rows_match_reference_on_cpu(self):
+        # No model weights or Apple hardware required. Use a rectangular grid,
+        # an odd head count and nonzero positional biases to catch axis errors.
+        from types import SimpleNamespace
+        import torch
+        from transformers.models.vitdet.modeling_vitdet import VitDetAttention
+
+        sys.path.insert(0, str(ADAPTER.parent))
+        try:
+            import _vitmatte_mps as mps
+        finally:
+            sys.path.pop(0)
+        config = SimpleNamespace(hidden_size=12, num_attention_heads=3, qkv_bias=True,
+                                 use_relative_position_embeddings=True)
+        with torch.random.fork_rng(devices=[]), torch.inference_mode():
+            torch.manual_seed(7)
+            layer = VitDetAttention(config, input_size=(24, 24)).eval()
+            layer.rel_pos_h.normal_()
+            layer.rel_pos_w.normal_()
+            grid = torch.randn(1, 32, 33, config.hidden_size)
+            original = layer.forward
+            expected = original(grid)[0]
+            split = mps._attention(layer, original, 2, grid, max_scores=400_000)[0]
+            torch.testing.assert_close(split, expected, atol=1e-5, rtol=1e-5)
+            mps.enable(layer, 2)
+            torch.testing.assert_close(layer(grid)[0], expected, atol=1e-5, rtol=1e-5)
+            small = grid[:, :6, :5]
+            torch.testing.assert_close(layer(small), original(small))
+            torch.testing.assert_close(layer(grid, output_attentions=True), original(grid, True))
 
 
 if __name__ == "__main__":

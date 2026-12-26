@@ -69,10 +69,23 @@ def predictor():
     device = os.getenv("ROTOISFUN_VITMATTE_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
     if device not in ("cpu", "cuda", "mps"):
         raise ValueError("ROTOISFUN_VITMATTE_DEVICE must be cpu, cuda or mps")
+    chunk = int(os.getenv("ROTOISFUN_VITMATTE_HEADS_PER_CHUNK", "0"))
+    fraction = os.getenv("ROTOISFUN_VITMATTE_MPS_MEMORY_FRACTION")
+    if not 0 <= chunk <= 32:
+        raise ValueError("ROTOISFUN_VITMATTE_HEADS_PER_CHUNK must be between 0 and 32")
+    if (chunk or fraction is not None) and device != "mps":
+        raise ValueError("ViTMatte MPS options require ROTOISFUN_VITMATTE_DEVICE=mps")
+    if fraction is not None:
+        if not 0 < float(fraction) <= 1:
+            raise ValueError("ROTOISFUN_VITMATTE_MPS_MEMORY_FRACTION must be in (0, 1]")
+        torch.mps.set_per_process_memory_fraction(float(fraction))
     processor = VitMatteImageProcessor.from_pretrained(folder, local_files_only=True)
     model = VitMatteForImageMatting.from_pretrained(
         folder, local_files_only=True, use_safetensors=True
     ).to(device).eval()
+    if chunk:
+        from _vitmatte_mps import enable
+        enable(model, chunk)
 
     def predict(rgb, labels):
         h, w = labels.shape

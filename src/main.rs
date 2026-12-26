@@ -2,6 +2,7 @@ mod api;
 mod assess;
 mod backends;
 mod edit;
+mod evidence;
 mod fusion;
 mod gmask;
 mod guided;
@@ -18,6 +19,7 @@ mod motion;
 mod motion_qc;
 mod refine;
 mod render;
+mod review_gif;
 mod store;
 mod surface;
 mod temporal;
@@ -64,6 +66,20 @@ enum Action {
     AssessPage(assess::AssessPage),
     /// Validate visual classifications and propose tools per target and interval.
     Plan(assess::Plan),
+    /// Bake one reviewed target, check motion, try bounded repair and verify the result.
+    Solve {
+        #[command(flatten)]
+        request: Box<refine::Solve>,
+        /// Settings JSON file. See guide solve.
+        #[arg(long, conflicts_with = "json")]
+        settings: Option<PathBuf>,
+        #[arg(long)]
+        json: Option<String>,
+    },
+    /// Compare two versions against the plate and inspect selected warning locations.
+    Evidence(evidence::Evidence),
+    /// Write a labeled, synchronized matte comparison GIF.
+    ReviewGif(review_gif::ReviewGif),
     /// Apply a JSON array of edits from stdin, a file, or --json.
     Apply {
         project: PathBuf,
@@ -167,6 +183,21 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
         Action::Assess(p) => p.run()?,
         Action::AssessPage(p) => p.image()?.0,
         Action::Plan(p) => p.run()?,
+        Action::Solve {
+            mut request,
+            settings,
+            json,
+        } => {
+            if let Some(path) = settings {
+                request.settings = serde_json::from_slice(&fs::read(path)?)?;
+            }
+            if let Some(raw) = json {
+                request.settings = serde_json::from_str(&raw)?;
+            }
+            request.run()?
+        }
+        Action::Evidence(p) => p.run()?,
+        Action::ReviewGif(p) => p.run()?,
         Action::Apply {
             project,
             revision,
@@ -257,7 +288,8 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             "project" => json!(schemars::schema_for!(model::Project)),
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
             "recipe" => json!(schemars::schema_for!(refine::Recipe)),
-            _ => anyhow::bail!("choose project, edits or recipe"),
+            "solve" => json!(schemars::schema_for!(refine::Settings)),
+            _ => anyhow::bail!("choose project, edits, solve or recipe"),
         },
         Action::Serve { project, port } => {
             viewer::serve(&project, port)?;

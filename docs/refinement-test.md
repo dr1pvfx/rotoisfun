@@ -1,6 +1,58 @@
-# Moving curls, two separate tests
+# Moving curls, from the first test to the full solve
 
 The plate is [Ivan S's daylight portrait](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/). The 1920 × 1080 sequence starts at project frame 1001. The repository includes generated matte previews and recipes. Bring your own aligned plate and masks to repeat these exercises.
+
+## Full 70-frame solve with three fresh model passes
+
+[![SAM 2.1 selection beside the final soft alpha of the moving spiral](images/curls-solve.gif)](images/curls-solve.gif)
+
+The public GIFs show mattes only. The first run used the MCP building blocks that informed [the planned solve](../skills/rotoisfun/references/solve.md). It reused the movie and model weights. All 70 frames of the selector, trimap refiner and recurrent human estimate were generated from scratch. A vision agent reviewed all six assessment sheets, chose the prompt and placed animated control windows.
+
+1. SAM 2.1 Hiera-Tiny tracked forward and backward from 1053 using the prompt below. CPU inference skipped the optional CUDA hole filling. The cleanup was restricted to the opaque interior. A separate animated window reached beyond the missed flyaways.
+2. ViTMatte Small Composition-1k used a 48 px inner and 96 px outer band, including 32,573,640 unknown samples across the sequence. No weak guides or fallbacks were reported.
+3. RVM MobileNetV3 FP32 started with three extra passes of the first frame and used an internal scale of 0.25. We widened the blend to 92 px inward and 96 px outward. The RVM vote reached 82% in dense hair. A feathered polygon animated over 15 poses reduced that to about 18% around the hanging spiral. Moving its top away from the dense root removed an extra pulse near 1044.
+4. Symmetric stabilization ran at 0.83 strength with a six-pixel edge band. A separate bounded repair changed 408 further samples. The processing kept both endpoints identical and moved no sample through half coverage. We used one sample and zero added shutter.
+
+| Version | Full-image deviations | Curl region deviations |
+| --- | ---: | ---: |
+| Previous MediaPipe and RVM delivery | 118 | 8 |
+| Fresh three-model blend before temporal processing | 233 | 9 |
+| Fresh stabilized and repaired delivery | 22 | 2 |
+
+These are individual high-confidence pixel deviations measured with the same [OpenCV DIS script](../examples/check_motion_qc.py) on 68 three-frame windows. The curl region is [170, 501, 455, 579] in plate pixels. A lower number indicates greater consistency on supported pixels. The masks have no ground-truth reference. The [native evidence scan](evidence.md) uses a separate tracker and support test.
+
+[![Four original review locations, previous matte versus fresh delivery at four times magnification](images/curls-four.gif)](images/curls-four.gif)
+
+The raw gate flagged 38 local reversals. Comparing with the plate attributed 37 to motion and left one uncertain. The new blend's 49 dense pulse frames fell to zero. No suspected jitter was reported. Five-frame checks around the earlier cautions showed moving loops at 1012, 1033 and 1054. At **1038**, a loop lifted about 7.5 pixels between frames. The motion-aligned error there remained slightly higher than in the previous version. The agent reviewed adjacent frames and preserved the movement. All 70 rendered PNG16 alphas matched the selected masters exactly.
+
+### Replay through MCP
+
+One `solve` call reran all three models on all 70 frames with the reviewed SAM prompt and animated controls. It reported no empty selections, weak guides or model fallbacks. The integrated RVM adapter reads RGB through FFmpeg. The first study used OpenCV, so the two bakes differ slightly.
+
+The [native evidence scan](evidence.md) counted **208 → 9** high-confidence pixel deviations from the spatial blend to the delivered alpha. It matched 40.7% of the image samples across 68 windows. Both endpoints and the 50% contour were unchanged. Reblending the cached estimates with the same controls through `submit_solve` reproduced all 70 finished PNGs byte for byte. Using adaptive weights in place of the animated confidence mask gave **204 → 9** on the same estimates.
+
+The raw export gate stopped for review. Of 34 reversals, the motion check attributed 33 to the plate and left 1038 uncertain. It found no suspected jitter or dense pulses. We reviewed all 34 against neighboring frames, including the weak track at 1033 and the lifting spiral at 1038. We kept the motion, recorded the decision in `review.json` and verified all 70 PNG16 alpha planes against the masters.
+
+### Repeat the recipe on this plate
+
+Save a plan for target `person` with subject `hair` on natural backing. Register [SAM 2.1](sam.md), [ViTMatte](vitmatte.md) and [RVM](rvm.md). Supply the following as `settings` in `solve`, after drawing the three named control channels. For an automatic first pass omit the three channel names. The solver then uses an adaptive spatial weight on the second estimate, skips binary cleanup and relies on the band for unknown coverage. Expect that result to differ from the artist-directed bake. The integrated RVM adapter also uses a different RGB decoder from the original study.
+
+```json
+{
+  "portrait":true,
+  "selector":{"helper":"sam2","options":{"frame":1053,"box":[223,62,1650,1078],"points":[[872,524],[134,464],[1594,300]],"labels":[1,0,0]}},
+  "cleanup_region":"face","unknown":"flyaways","confidence":"rvm_weight",
+  "tiles":[[1012,435,880],[1033,368,881],[1038,304,578],[1054,304,816]]
+}
+```
+
+The new four-window GIF was created with the native command below. For your own plate use the returned `solve.review_centers` or centers measured from that plate. Keep the two shots aligned.
+
+```sh
+rotoisfun review-gif new/delivery.roto --reference earlier/delivery.roto \
+  --points 1012,443,888 --points 1033,376,889 --points 1038,312,586 --points 1054,312,824 \
+  --window 96 96 --zoom 4 --fps 8 --shutter 0 --output comparison.gif
+```
 
 ## A 70-frame temporal check
 

@@ -6,24 +6,26 @@ use std::collections::BTreeMap;
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Band {
-    erode: u16,
-    dilate: u16,
+    pub(super) erode: u16,
+    pub(super) dilate: u16,
     /// Sigma in plate pixels before trimap construction, not output feather.
-    pre_blur: f32,
+    pub(super) pre_blur: f32,
     /// Optional RGB diagnostic opacity. Zero skips the overlay.
-    overlay: f32,
+    pub(super) overlay: f32,
     /// Paint extra unknown areas in this named channel.
-    unknown: Option<String>,
+    pub(super) unknown: Option<String>,
     /// Restrict additional unknowns to the outside of the selector.
-    outside_only: bool,
-    core: Option<String>,
-    background: Option<String>,
-    support: Option<String>,
-    confidence: Option<String>,
+    pub(super) outside_only: bool,
+    pub(super) core: Option<String>,
+    pub(super) background: Option<String>,
+    pub(super) support: Option<String>,
+    pub(super) confidence: Option<String>,
     /// Blend weight, multiplied by confidence and support.
-    amount: f32,
+    pub(super) amount: f32,
+    /// Reduce detail weight on sparse, isolated strands. Radius in pixels, 0 disables.
+    pub(super) isolation_radius: u16,
     /// Maximum adjustment based on a local RGB foreground/background fit.
-    color_refine: f32,
+    pub(super) color_refine: f32,
 }
 impl Default for Band {
     fn default() -> Self {
@@ -38,6 +40,7 @@ impl Default for Band {
             background: None,
             support: None,
             confidence: None,
+            isolation_radius: 0,
             amount: 1.,
             color_refine: 0.,
         }
@@ -82,6 +85,10 @@ impl Band {
         ensure!(
             (0.0..=1.).contains(&self.amount) && (0.0..=0.5).contains(&self.color_refine),
             "amount must be 0..1 and color_refine 0..0.5"
+        );
+        ensure!(
+            self.isolation_radius <= 256,
+            "isolation_radius must be 0..256"
         );
         ensure!(
             !self.outside_only || self.unknown.is_some(),
@@ -180,6 +187,9 @@ impl Band {
                 base,
                 detail,
             });
+        // Measure the first estimate, never the incoming recurrent vote.
+        let density = (self.isolation_radius > 0)
+            .then(|| neighborhood(base, width, usize::from(self.isolation_radius)));
         let mut out = guide.trust;
         out.par_iter_mut().enumerate().for_each(|(i, o)| {
             let a = base[i];
@@ -190,6 +200,9 @@ impl Band {
             }
             if let Some(c) = confidence {
                 t *= c[i];
+            }
+            if let Some(mass) = &density {
+                t *= 0.22 + 0.78 * fusion::smooth((mass[i] - 0.16) / 0.31);
             }
             if let Some(s) = support {
                 let oppose = (s[i] - d).abs() - (s[i] - a).abs();
@@ -214,6 +227,7 @@ impl Pass {
             Self::Trimap { band }
             | Self::Native { band, .. }
             | Self::Detail { band, .. }
+            | Self::Estimate { band, .. }
             | Self::Model { band, .. } => Some(band),
             _ => None,
         }
@@ -292,6 +306,11 @@ impl Pass {
                 fusion::save_trimap(&job.path(&guide_name, f), job.p, &guide.labels)?;
             }
             inference.run(job, &model_name, Some(&guide_name))?;
+        } else if let Self::Estimate { inference, .. } = self {
+            job.section(&model_name)?;
+            stages.push(model_name.clone());
+            region = Some(inference.rect(job.p));
+            inference.run(job, &model_name, None)?;
         }
         let mut lost_count = 0usize;
         let mut lost_frames = Vec::new();
@@ -306,6 +325,7 @@ impl Pass {
             Self::Guided { .. } => "guided",
             Self::Native { .. } => "native",
             Self::Detail { .. } => "detail",
+            Self::Estimate { .. } => "estimate",
             Self::Model { .. } => "model",
         };
         for f in job.first..=job.last {
@@ -314,12 +334,16 @@ impl Pass {
                 let layers = read_controls(f)?;
                 let plate = (band.pre_blur > 0.
                     || overlay
+                    || band.isolation_radius > 0
                     || band.color_refine > 0.
-                    || matches!(self, Self::Model { .. } | Self::Native { .. }))
+                    || matches!(
+                        self,
+                        Self::Model { .. } | Self::Estimate { .. } | Self::Native { .. }
+                    ))
                 .then(|| media::plate(job.p, f))
                 .transpose()?;
                 let guide = band.guide(&base, width, plate.as_ref(), &layers);
-                if region.is_none() {
+                if !matches!(self, Self::Model { .. }) {
                     fusion::save_trimap(&job.path(&guide_name, f), job.p, &guide.labels)?;
                 }
                 if overlay {
@@ -365,7 +389,7 @@ impl Pass {
                 }
                 let estimated;
                 let detail = match self {
-                    Self::Model { .. } => {
+                    Self::Model { .. } | Self::Estimate { .. } => {
                         estimated = job.read(&model_name, f)?;
                         &estimated
                     }
@@ -442,7 +466,9 @@ impl Pass {
             record["overlay_project"] = json!(format!("{overlay_name}.roto"));
         }
         match self {
-            Self::Model { inference, .. } => record["helper"] = json!(inference.helper),
+            Self::Model { inference, .. } | Self::Estimate { inference, .. } => {
+                record["helper"] = json!(inference.helper)
+            }
             Self::Detail { channel, .. } => record["channel"] = json!(channel),
             Self::Native { smooth, .. } | Self::Guided { smooth } => {
                 record["smooth"] = json!(smooth)
@@ -451,4 +477,47 @@ impl Pass {
         }
         Ok(record)
     }
+}
+
+// Separable running sums keep cost linear and normalize partial boxes at the border.
+fn neighborhood(src: &[f32], w: usize, r: usize) -> Vec<f32> {
+    let h = src.len() / w;
+    let mut tmp = vec![0.; src.len()];
+    let mut sums = vec![0f64; w];
+    for y in 0..h + r {
+        if y < h {
+            for (s, &v) in sums.iter_mut().zip(&src[y * w..]) {
+                *s += f64::from(v);
+            }
+        }
+        if y > 2 * r {
+            for (s, &v) in sums.iter_mut().zip(&src[(y - 2 * r - 1) * w..]) {
+                *s -= f64::from(v);
+            }
+        }
+        if y < r {
+            continue;
+        }
+        let rows = (y + 1).min(h) - y.saturating_sub(2 * r);
+        let mut total = 0.;
+        for x in 0..w + r {
+            if x < w {
+                total += sums[x];
+            }
+            if x > 2 * r {
+                total -= sums[x - 2 * r - 1];
+            }
+            if x >= r {
+                let cols = (x + 1).min(w) - x.saturating_sub(2 * r);
+                tmp[(y - r) * w + x - r] = (total / (rows * cols) as f64) as f32;
+            }
+        }
+    }
+    tmp
+}
+#[test]
+fn isolated_strand_and_mass_keep_distinct_votes() {
+    let mass = neighborhood(&[0., 0., 1., 1., 1., 0., 0., 1., 1., 1.], 5, 1);
+    assert_eq!(&mass[0..5], &[0., 1. / 3., 2. / 3., 1., 1.]);
+    assert_eq!(neighborhood(&[0., 1.], 2, 10), vec![0.5; 2]);
 }

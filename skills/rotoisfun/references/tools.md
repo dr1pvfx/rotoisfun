@@ -37,6 +37,8 @@ MCP `assess` takes `{"project":"shot.roto","output":"review-v1"}`. Use a new dir
 - Compare `visual` and `pixel_difficulty` in the response. Review any discrepancy against the actual edge. Resolve `needs_review` before solving. Read `tools.actions` and `tools.key` for the proposed strategy and backing helper. Check the helper's runtime, input encoding and authorization before use. Planning runs no models.
 - Save the decisions with `output` (CLI `--output review-v1/plan.json`) pointing at a new JSON file in an existing folder. Keep the labels with the work. Complete planning before changing the project revision. Rescan if media changes in place, even if paths and revision stay the same.
 
+For a complete planned target, read [solve](solve.md). Use the saved plan and current revision with `solve` or `submit_solve`. Decide whether the result warrants a reblend using `evidence` and `review_gif`. Check `render` with `verify:true` on PNG output.
+
 ## Inspect and edit
 
 Open the preview. For a movie, supply its path and desired first frame. Its decoded frame zero maps to that number. The tool reads dimensions and rate. Explicit last frames avoid silent truncation at gaps in numbered sequences. The .roto canvas is top-left, positive y down. Key times are integer frame numbers. Cubic points have absolute `p` and relative `i` and `o` offsets. Use zero offsets for corners. A shape holds outside its keyed span, limited by its optional inclusive lifetime.

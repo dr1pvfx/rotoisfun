@@ -205,6 +205,7 @@ pub struct Scan {
     pending: Vec<Frame>,
     first_flags: Vec<Value>,
     flags: usize,
+    nonlocal_flags: usize,
     checked: usize,
     temporal: usize,
     first_temporal: Option<(i32, &'static str)>,
@@ -286,6 +287,9 @@ impl Scan {
             return;
         }
         self.flags += 1;
+        if f.issue.is_some() || f.presence.is_some() || f.jitter || flicker {
+            self.nonlocal_flags += 1;
+        }
         if self.first_flags.len() >= 100 {
             return;
         }
@@ -333,6 +337,7 @@ impl Scan {
         self.drain();
         json!({
             "flag_count": self.flags,
+            "nonlocal_flags":self.nonlocal_flags,
             "first_flags": self.first_flags,
             "temporal": {
                 "checked_windows": self.checked,

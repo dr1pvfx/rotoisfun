@@ -2,6 +2,8 @@
 
 Use MCP `refine` or the matching CLI to make a reviewable bake from a linked plate. One job works on one target. Start with `assess`, review the contact sheets through `assess_page`, then use `plan` to choose a method for each visible stretch. Inspect a difficult frame, two neighbors and a clean reference before a long solve. For an existing selection, no weights or server are required.
 
+For the planned workflow use [`solve`](../skills/rotoisfun/references/solve.md). This wraps the same engine, transfers cuts and absences, chooses a recipe by material, runs [evidence](evidence.md) and checks any bounded repair. `refine` is the lower-level option when you need to specify every pass. Only `solve` writes `delivery.roto`, `before.roto` and the optional `mix.roto`.
+
 ## Try a guide first
 
 This MCP call uses the enabled channel `person` on an existing shot. Choose a new output directory. Set `revision` to the current source revision or omit the guard. Use the actual frame range.
@@ -89,12 +91,14 @@ Supply 1–16 `passes`. Each reads its predecessor. The default is one `guided` 
 | `native` | Use the guided estimate inside a trimap band. The first pass uses the cleaned binary mask for fitting. Later passes threshold at 50%. |
 | `detail` | Blend a second input `channel` inside the band. |
 | `model` | Call `inference` with the plate and generated guide, then blend inside the band. |
+| `estimate` | Run an independent RGB estimate such as [RVM](rvm.md). Keep the unblended estimate and use the band only when mixing. |
 
 For `guided` and `native`, the optional `smooth` object accepts `radius` (0–16 px, default 2), `smoothness` (0–0.2, default 0.05, zero uses spatial weights only), `open_gaps` (0–1, default 0.5) and `color_threshold` (0–1, default 0.1). Check that a narrow opening matches a real background gap.
 
-**Band controls.** For the four trimap modes, start with `"band":{"erode":8,"dilate":16}`. Both widths are 0–512 px. Alpha between 1% and 99% starts unknown. Optional `pre_blur` (sigma 0–16 px) changes guide construction. `overlay` (0–1 opacity, default off) writes RGB review images. The actual guide remains grayscale 0, 128 and 255.
+**Band controls.** For the five trimap modes, start with `"band":{"erode":8,"dilate":16}`. Both widths are 0–512 px. Alpha between 1% and 99% starts unknown. Optional `pre_blur` (sigma 0–16 px) changes guide construction. `overlay` (0–1 opacity, default off) writes RGB review images. The actual guide remains grayscale 0, 128 and 255.
 
 - Use separate source channels for `unknown`, `core`, `background`, `support` and `confidence`. Any positive `unknown` expands the unknown area. `outside_only:true` restricts the expansion to coverage below 50%. The identity of known pixels matters more than a wide band.
+- For an independent detail pass, `isolation_radius` (0–256 px, default 0) attenuates the second vote around sparse strands. At a local mean input alpha of 0.16 or less the weight multiplier is 0.22. It rises smoothly to 1 by 0.47. An explicit confidence map multiplies this factor. Inspect the result near thin props and moving gaps. Use 0 for an artist-controlled weight alone.
 - Inside the band, the weight tapers toward the limits. `amount` (0–1, default 1) and the per-pixel `confidence` channel scale it. Independent `support` reduces a vote when that channel sides with the input. `color_refine` (0–0.5, default 0) caps a local foreground/background color adjustment. See [fusion](fusion.md).
 - On a blending pass, `core` imposes a minimum and `background` then cuts coverage proportionally. Solid values anchor the guide. For invariant final overrides, use `composite` last. An empty input, an empty estimate or an unexpectedly solid white estimate triggers fallback to the incoming matte before those controls. Inspect the reported frames.
 - Use [ViTMatte](vitmatte.md), [MEMatte](mematte.md), a registered executable or a [trimap-enabled ComfyUI or HTTP profile](backends.md). Check `models`. The pipeline binds `options.trimap` internally. Keep model code, checkpoints and credentials outside the shot. Verify approval for transmission, storage and cost before a network run.
@@ -127,7 +131,7 @@ Omit `stabilize` to bypass temporal processing. An empty object enables the defa
 
 Set `"motion_aware":true` in the recipe for an independent check of the final PNG16 samples against the plate. It needs a plate at least 24 × 24. Each continuous visible segment of at least three frames contributes three-frame windows. Inspect `review.motion` for counts and the first eight review events and pulses. The `motion` entries in `frames.jsonl` include the per-segment QC reports and proposed repair statistics. This check is read-only. To bake an additional repair use `qc --motion-aware --repair-output` separately on uninterrupted frames and review final holdouts again.
 
-For each pass compare `pass01`, `pass01_trimap`, `pass01_delta` (absolute input/estimate difference before mixing) and `pass01_estimate` (model only) where applicable. Compare `finished` to `stable` using `correction`. Assess `final` on black and white. Check [motion-aware QC](temporal.md), [matte checks](matte-qc.md) and playback. A lower temporal score alone cannot prove correct detail.
+For each pass compare `pass01`, `pass01_trimap`, `pass01_delta` (absolute input/estimate difference before mixing) and `pass01_estimate` (model or estimate) where applicable. Compare `finished` to `stable` using `correction`. Assess `final` on black and white. Check [motion-aware QC](temporal.md), [matte checks](matte-qc.md) and playback. A lower temporal score alone cannot prove correct detail.
 
 Reuse a saved stage on a machine without model weights. Set the same first and last frame on a subrange bake and repeat relevant cuts, pins and absences. Movie projects preserve their original first frame for source timing. Use the returned bake range for delivery. Keep the source media linked.
 

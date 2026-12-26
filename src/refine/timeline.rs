@@ -6,7 +6,7 @@ use rayon::prelude::*;
 // Keep MCP replies small even when there are thousands of cuts. The frame
 // log retains the full per-segment report from the standalone QC engine.
 #[derive(Default, Serialize)]
-struct MotionSummary {
+pub(super) struct MotionSummary {
     checked_windows: u64,
     plate_motion: u64,
     suspect_jitter: u64,
@@ -17,7 +17,7 @@ struct MotionSummary {
 }
 
 impl MotionSummary {
-    fn add(&mut self, r: &Value) {
+    pub(super) fn add(&mut self, r: &Value) {
         self.checked_windows += r["checked_windows"].as_u64().unwrap_or_default();
         self.plate_motion += r["plate_motion"].as_u64().unwrap_or_default();
         self.suspect_jitter += r["suspect_jitter"].as_u64().unwrap_or_default();
@@ -75,10 +75,14 @@ impl Job<'_> {
         name: &str,
         stages: &mut Vec<String>,
         log: &mut impl Write,
+        repair: bool,
     ) -> Result<Value> {
         for key in ["finished", "stable", "correction", "final"] {
             self.section(key)?;
             stages.push(key.into());
+        }
+        if repair {
+            self.section("repair")?;
         }
         let targets = self
             .recipe
@@ -127,7 +131,7 @@ impl Job<'_> {
                         self.p,
                         f,
                         segment_end,
-                        None,
+                        repair.then(|| self.dir.join("segment")).as_deref(),
                         None,
                         false,
                     )?);
@@ -222,14 +226,33 @@ impl Job<'_> {
                 let record = json!({"stage":"qc","first":segment_start,"last":f,
                     "finished":a["temporal"],"final":b["temporal"]});
                 writeln!(log, "{record}")?;
+                let measured = motion.is_some();
                 if let Some(check) = motion.take() {
-                    let r = check.finish()?;
+                    let mut r = check.finish()?;
+                    if repair {
+                        // The working segment is private and disappears before publication.
+                        r["repair"].as_object_mut().unwrap().remove("source");
+                        r["repair"].as_object_mut().unwrap().remove("output");
+                    }
                     summary.add(&r);
                     writeln!(
                         log,
                         "{}",
                         json!({"stage":"motion","first":segment_start,"last":f,"result":r})
                     )?;
+                }
+                if repair {
+                    for n in segment_start..=f {
+                        let dest = self.path("repair", n);
+                        if measured && !self.recipe.pins.contains(&n) {
+                            std::fs::rename(self.path("segment", n), dest)?;
+                        } else {
+                            std::fs::copy(self.path("final", n), dest)?;
+                        }
+                    }
+                    if measured {
+                        std::fs::remove_dir_all(self.dir.join("segment"))?;
+                    }
                 }
                 if segments.len() < 8 {
                     segments.push(record);

@@ -84,6 +84,7 @@ Decide the model's job from its required inputs. On a real plate follow the arti
 | --- | --- | --- |
 | Plate and optional prompt | `selector` with an unused `base` name | Check SAM 2.1 keyframes or SAM 3 identity through crossings. For CorridorKey 2 compare raw coverage around transparent edges. A profile with one image input can serve as selector. |
 | RGB and three-level trimap | `passes[].mode="model"` with `inference.helper` | Use a registered `vitmatte`, `mematte` or custom refiner. A profile must expose `trimap:true` in `models.backends`. Check fractional values in the unknown band and polarity of known regions. |
+| Independent RGB detail | `passes[].mode="estimate"` or `solve.settings.detail` | For people use `helpers/rvm.py` with `ROTOISFUN_RVM_MODEL` pointing to FP32 ONNX. Use `docs/rvm.md` and test state carry, warmup and cut resets. The blend band stays in Rust. It sends no trimap to this helper. |
 | Already aligned matte in the project | `passes[].mode="detail"` with `channel` | Check plate timing, alpha direction and matching subject. Look at the disagreement crop before blending. |
 
 For ComfyUI use a second Load Image node specified by `trimap_node`. Its IMAGE output carries the grayscale guide. Convert a color channel to a mask if needed. For HTTP set a distinct `trimap_field` for a second base64 PNG or multipart file. See `docs/backends.md` for profile examples. Each network pass makes a job per processed frame. Use a local executable for a model carrying state over multiple frames.

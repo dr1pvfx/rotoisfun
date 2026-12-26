@@ -28,6 +28,19 @@ chmod +x "$solver/run"
 rotoisfun --register "vitmatte=$solver/run" models
 ```
 
+## Optional Apple silicon acceleration
+
+For the HUST small VitDet backbone, add these environment settings **inside the trusted wrapper before its `exec` line**. Use a matching PyTorch and torchvision build with MPS support. Start with one job on a representative interval.
+
+```sh
+export ROTOISFUN_VITMATTE_DEVICE=mps
+export ROTOISFUN_VITMATTE_HEADS_PER_CHUNK=2
+```
+
+The [optional attention implementation](../helpers/_vitmatte_mps.py) processes independent heads in groups and splits large query grids into rows. Each query retains access to all keys. This limits the size of the score matrix without resizing the plate or tiling the prediction. The optimization is scoped to the loaded model. It depends on Transformers' internal VitDet API. We tested Transformers 5.27.1 with PyTorch 2.12.1. Leave `ROTOISFUN_VITMATTE_HEADS_PER_CHUNK` unset or set it to 0 for standard attention. Positive values from 1 to 32 require MPS and a compatible VitDet model.
+
+The optional `ROTOISFUN_VITMATTE_MPS_MEMORY_FRACTION` sets a per-process MPS allocation limit in (0, 1]. The daylight portrait run used 0.39. Leave this unset for PyTorch's default. Reduce concurrent GPU jobs when memory is tight. A limit that is too low can stop inference. Compare the output against CPU before using a new software or model version.
+
 ## From a tracked selection to a soft matte
 
 Work on a copy of a project containing a linked plate and a named channel `selector` from animated shapes, SAM or a mask import. The example assumes revision 1 and frames 1001 through 1070. Substitute the current revision, inclusive frame range and channel returned by `inspect`. Use a fresh output directory for each pass.
@@ -59,3 +72,5 @@ For MCP, start the server with `rotoisfun --register "vitmatte=$solver/run" mcp 
 Run `python3 -B -m unittest discover -s tests -p test_vitmatte.py` with NumPy, OpenCV and Pillow. The tests use a stand-in predictor to check mask precision, frame numbering, model padding, path restrictions and failure cleanup. A separate local integration run exercised both movie and sequence input with Transformers 5.27.1, PyTorch 2.12.1 and a small randomly initialized ViTMatte network. These checks cover the interface. Evaluate the selected trained checkpoint on representative footage before production.
 
 We also ran the [pretrained Composition-1k small checkpoint](https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/6a58ad7646403c1df626fbd746900aec7361ea1d) on frames 1052–1054 of the [daylight portrait](fusion.md). All 3,831,960 known trimap samples remained exact. The three output mattes matched the native PNG16 renders pixel for pixel. On Apple silicon a two-thread CPU run took about 90 seconds including startup and peaked at 6.28 GB of resident memory. This checks a short, full-resolution interval. It does not show stability over an entire shot.
+
+The later [70-frame portrait study](refinement-test.md) used two-head MPS groups at full HD. A separate MCP check of the integrated adapter on a numbered image sequence at 1052–1054 reproduced all three ViTMatte PNG16 estimates from that study exactly. On a synthetic 1920 × 1080 plate, mean absolute alpha difference from ordinary CPU inference was 0.000000227 with no changes in classification at half coverage. These are sample checks. Validate temporal behavior after blending with [RVM](rvm.md). In a Torch and Transformers environment the unit tests also compare split and ordinary VitDet attention on CPU without weights.
