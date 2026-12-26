@@ -394,45 +394,114 @@ pub fn preview(
     samples: u32,
     shutter: f64,
 ) -> Result<(Value, Vec<u8>)> {
-    p.range(frame, frame)?;
-    let mut rgb = if view == "alpha" {
-        RgbImage::new(p.width, p.height)
-    } else {
-        plate(p, frame)?
-    };
-    if view != "plate" {
-        let r = crate::render::render(p, frame as f64, samples, shutter)?;
-        let plane = r.plane(channel)?;
-        for (pix, &a) in rgb.pixels_mut().zip(plane) {
+    Review {
+        view,
+        channel,
+        max,
+        samples,
+        shutter,
+        crop: None,
+        compare: None,
+        reference: None,
+    }
+    .image(p, frame)
+}
+
+pub struct Review<'a> {
+    pub view: &'a str,
+    pub channel: &'a str,
+    pub max: u32,
+    pub samples: u32,
+    pub shutter: f64,
+    pub crop: Option<[u32; 4]>,
+    pub compare: Option<&'a str>,
+    pub reference: Option<&'a Project>,
+}
+impl Review<'_> {
+    pub fn image(self, p: &Project, frame: i32) -> Result<(Value, Vec<u8>)> {
+        use crate::{matte_views, render};
+        let Self {
+            view,
+            channel,
+            max,
+            samples,
+            shutter,
+            crop,
+            compare,
+            reference,
+        } = self;
+        p.range(frame, frame)?;
+        let [x, y, cw, ch] = crop.unwrap_or([0, 0, p.width, p.height]);
+        ensure!(
+            cw > 0
+                && ch > 0
+                && cw <= p.width
+                && ch <= p.height
+                && x <= p.width - cw
+                && y <= p.height - ch,
+            "crop is outside the plate"
+        );
+        let mut rgb = if matches!(
+            view,
+            "alpha" | "inverse" | "density" | "difference" | "overlap"
+        ) {
+            RgbImage::new(p.width, p.height)
+        } else {
+            plate(p, frame)?
+        };
+        if view != "plate" {
+            let r = render::render(p, frame as f64, samples, shutter)?;
+            let plane = r.plane(channel)?;
             match view {
-                "alpha" => pix.0 = [(a * 255.).round() as u8; 3],
-                "overlay" => {
-                    for (v, t) in pix.0.iter_mut().zip([10., 234., 210.]) {
-                        *v = (*v as f32 * (1. - a * 0.49) + t * a * 0.49) as u8;
+                "difference" | "overlap" => {
+                    let other = reference
+                        .map(|q| render::render(q, frame as f64, samples, shutter))
+                        .transpose()?;
+                    let b = other
+                        .as_ref()
+                        .unwrap_or(&r)
+                        .plane(compare.unwrap_or(channel))?;
+                    if view == "difference" {
+                        matte_views::difference(&mut rgb, plane, b)?;
+                    } else {
+                        matte_views::overlap(&mut rgb, plane, b)?;
                     }
                 }
-                "black" | "white" => {
-                    let bg = if view == "white" { 255. } else { 0. };
-                    for v in &mut pix.0 {
-                        *v = (*v as f32 * a + bg * (1. - a)) as u8
+                "alpha" | "overlay" | "black" | "white" => {
+                    for (pix, &a) in rgb.pixels_mut().zip(plane) {
+                        if view == "alpha" {
+                            pix.0 = [(a * 255.).round() as u8; 3];
+                        } else if view == "overlay" {
+                            for (v, t) in pix.0.iter_mut().zip([10., 234., 210.]) {
+                                *v = (*v as f32 * (1. - a * 0.49) + t * a * 0.49) as u8;
+                            }
+                        } else {
+                            let bg = if view == "white" { 255. } else { 0. };
+                            for v in &mut pix.0 {
+                                *v = (*v as f32 * a + bg * (1. - a)) as u8;
+                            }
+                        }
                     }
                 }
-                _ => bail!("view must be plate, overlay, alpha, black or white"),
+                _ => matte_views::apply(&mut rgb, plane, view, (x + cw / 2) as usize)?,
             }
         }
+        if crop.is_some() {
+            rgb = image::imageops::crop_imm(&rgb, x, y, cw, ch).to_image();
+        }
+        if max != 0 && cw.max(ch) > max {
+            rgb = image::imageops::thumbnail(
+                &rgb,
+                max.min((max as f64 * cw as f64 / ch as f64).round() as u32)
+                    .max(1),
+                max.min((max as f64 * ch as f64 / cw as f64).round() as u32)
+                    .max(1),
+            );
+        }
+        let (w, h) = rgb.dimensions();
+        Ok((
+            json!({"revision":p.revision,"frame":frame,"view":view,"size":[w,h],"plate_size":[p.width,p.height],"to_plate_origin":[x,y],"to_plate_scale":[cw as f64/w as f64,ch as f64/h as f64],"channel":channel,"compare":compare,"reference_revision":reference.map(|q|q.revision)}),
+            png(&rgb, w, h, image::ExtendedColorType::Rgb8)?,
+        ))
     }
-    if max != 0 && p.width.max(p.height) > max {
-        rgb = image::imageops::thumbnail(
-            &rgb,
-            max.min((max as f64 * p.width as f64 / p.height as f64).round() as u32)
-                .max(1),
-            max.min((max as f64 * p.height as f64 / p.width as f64).round() as u32)
-                .max(1),
-        );
-    }
-    let (w, h) = rgb.dimensions();
-    Ok((
-        json!({"revision":p.revision,"frame":frame,"view":view,"size":[w,h],"plate_size":[p.width,p.height],"to_plate_scale":[p.width as f64/w as f64,p.height as f64/h as f64]}),
-        png(&rgb, w, h, image::ExtendedColorType::Rgb8)?,
-    ))
 }

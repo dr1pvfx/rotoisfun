@@ -6,7 +6,7 @@ const HTML: &str = include_str!("../ui/index.html");
 const CSS: &str = include_str!("../ui/style.css");
 const JS: &str = include_str!("../ui/app.js");
 
-// Channel identifiers and revisions contain only unreserved ASCII.
+// Channel identifiers, review modes and revisions contain only unreserved ASCII.
 fn query<'a>(url: &'a str, name: &str) -> Option<&'a str> {
     let (_, query) = url.split_once('?')?;
     query
@@ -65,13 +65,31 @@ fn handle(req: &mut Request, path: &Path, route: &str) -> Result<(&'static str, 
                         );
                     }
                     let channel = query(req.url(), "channel").unwrap_or("alpha");
-                    let r = render::render(&p, f as f64, 1, 0.)?;
-                    let bytes: Vec<_> = r
-                        .plane(channel)?
-                        .iter()
-                        .flat_map(|a| [255, 255, 255, (a * 255.).round() as u8])
-                        .collect();
-                    media::png(&bytes, p.width, p.height, image::ExtendedColorType::Rgba8)?
+                    if let Some(view) = query(req.url(), "view") {
+                        ensure!(
+                            matches!(
+                                view,
+                                "edges"
+                                    | "density"
+                                    | "inverse"
+                                    | "black"
+                                    | "white"
+                                    | "gray"
+                                    | "checker"
+                                    | "split"
+                            ),
+                            "unknown matte review view"
+                        );
+                        media::preview(&p, f, view, channel, 0, 1, 0.)?.1
+                    } else {
+                        let r = render::render(&p, f as f64, 1, 0.)?;
+                        let bytes: Vec<_> = r
+                            .plane(channel)?
+                            .iter()
+                            .flat_map(|a| [255, 255, 255, (a * 255.).round() as u8])
+                            .collect();
+                        media::png(&bytes, p.width, p.height, image::ExtendedColorType::Rgba8)?
+                    }
                 }
                 _ => bail!("unknown route"),
             };

@@ -34,7 +34,22 @@
         <div class="group" id="views">
           <button data-view="plate" title="Plate only (1)">Plate</button>
           <button data-view="overlay" class="on" title="Edit over plate (2)">Overlay</button>
-          <button data-view="matte" title="Combined alpha (3)">Matte</button>
+          <button data-view="matte" title="Show selected matte (3)">Matte</button>
+          <select id="review" aria-label="Matte QC view" title="Inspect a saved matte">
+            <option value="" selected disabled hidden>Matte QC</option>
+            <optgroup label="Inspect">
+              <option value="edges" title="Cyan 10%, yellow 50%, coral 90%">Edges</option>
+              <option value="density" title="Violet below 10%, blue to teal for midtones, orange near opaque">Density</option>
+              <option value="inverse">Inverse</option>
+            </optgroup>
+            <optgroup label="Composite">
+              <option value="black">Black</option>
+              <option value="white">White</option>
+              <option value="gray">Gray</option>
+              <option value="checker">Checker</option>
+              <option value="split" title="Original plate on the left, magenta composite on the right">Split</option>
+            </optgroup>
+          </select>
         </div>
         <span id="res" class="mono muted"></span>
         <select id="plane" hidden aria-label="Matte channel" title="Isolate a matte channel"></select>

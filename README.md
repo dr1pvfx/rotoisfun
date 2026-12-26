@@ -7,7 +7,8 @@
   <a href="#connect-an-agent">MCP &amp; CLI</a> &nbsp;·&nbsp;
   <a href="docs/workspace.md">Spline editor</a> &nbsp;·&nbsp;
   <a href="#motion-tracking">Tracking</a> &nbsp;·&nbsp;
-  <a href="#temporal-stability">Temporal QC</a> &nbsp;·&nbsp;
+  <a href="#portrait-studies">Portraits</a> &nbsp;·&nbsp;
+  <a href="#matte-qc">Matte QC</a> &nbsp;·&nbsp;
   <a href="#helpers-and-model-downloads">Models</a> &nbsp;·&nbsp;
   <a href="#deliver">Nuke &amp; Flame</a>
 </p>
@@ -57,6 +58,29 @@ The [motion check](examples/showcase/check-reel.cjs) decodes the final GIF and c
 
 </details>
 
+## Portrait studies
+
+> Keep the fine curls and the gaps between them. Separate the wardrobe, skin and hair. Give me editable shapes for the face, brows, eyes, irises and lips. Let the eyes close on the blink.
+
+[![Two animated portraits. The false-color breakdown at left follows the keyed Béziers. Nine rendered matte views show hair, clothing, alpha, face, brows, eye openings, irises, lips and skin.](docs/images/portraits.gif)](docs/images/portraits.gif)
+
+**2 shots · 140 frames · 25 fps source · 8 animated Béziers per portrait** &nbsp; [Matte QC guide](docs/matte-qc.md)
+
+Watch the eye and iris passes disappear together on studio frames **1018–1019**. The second shot tests a tilted head and fine curls against a light wall. The close-ups follow each feature, with the tilted eyes, brows and lips rotated for comparison. The GIF samples every other frame.
+
+<details>
+<summary><b>How the portraits were built and checked</b></summary>
+
+The artist brief ran through the local MCP workflow. Shot-specific scripts used [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting), [MediaPipe segmentation](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter) and [facial landmarks](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/python). We refined the curls against local background colors, aligned neighboring mattes with optical flow and corrected the jacket button and neckline. Each project combines continuous raster coverage with eight cubic shapes animated from four hand-set poses, tracked landmarks and flow. These portrait scripts are a worked example using external tools. The Rust renderer, inspection views and QC checks run without the models.
+
+- **Split integrity** · Hair + clothing + exposed skin reproduced the full PNG16 alpha exactly across 244,944,000 pixels. A technical backing pass covers internal joins in the renderer. It stays out of that sum.
+- **Feature containment** · The rendered iris mattes stayed inside the eye apertures. The eye apertures stayed inside the face on all 140 frames.
+- **Motion** · The studio master had zero flagged temporal windows. The daylight master flagged 52 of 68, including movement in the curls. A separate motion-aligned comparison showed lower mean edge variation after refinement, with some larger local changes still present. These are review examples with known edge cases.
+
+Only the rendered matte visualization is published here. The two source clips are by Ivan S on Pexels, [studio](https://www.pexels.com/video/a-medium-shot-of-a-woman-posing-for-the-camera-8496824/) and [daylight](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/), under the [Pexels license](https://www.pexels.com/license/).
+
+</details>
+
 ## Quick start
 
 Build from source with stable Rust. The included pendulum project works offline with no footage or model downloads. Install FFmpeg and ffprobe on your PATH for video and DPX.
@@ -92,7 +116,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
 | Measure motion | `trackers` lists native methods. `track_points` probes landmarks. `track` propagates one or more Béziers and reports uncertain frames. |
 | Get a mask | `assist` runs a local helper and `trace` fits an outline to its result. |
-| Check the result | `qc` flags coverage changes, position jumps and local edge flicker. Review edges over black and white before delivery. |
+| Check the result | Start with `matte_check` and `{"all":true,"compact":true}`. Use `preview` on a full-resolution crop and `qc` to expand temporal warnings. |
 
 ### Codex
 
@@ -124,7 +148,7 @@ Use absolute paths to the installed executable and shot directory. This example 
 }
 ```
 
-Clients without a skill loader can call `guide` with `workflow`, `tools`, `tracking` or `practice` as the section.
+Clients without a skill loader can call `guide` with `workflow`, `tools`, `tracking`, `matte-qc` or `practice` as the section.
 
 </details>
 
@@ -184,6 +208,29 @@ MCP returns a PNG of the proposed matte over the plate alongside the tracking re
 
 [Agent recipes](skills/rotoisfun/references/tracking.md) &nbsp;·&nbsp; [Methods, limits and tests](docs/tracking.md) &nbsp;·&nbsp; [Run a held-out test over MCP](examples/check_tracking.py)
 
+## Matte QC
+
+**Start wide and zoom in.** Ask MCP for `matte_check` with `{"project":"shot.roto","all":true,"compact":true}`. Rust renders the stack once per frame and checks channels in parallel. Use the reported peak frames to request individual crops in plate coordinates.
+
+| Question | Tool |
+| --- | --- |
+| Is the core solid? | Find pinholes, stray islands, border contact and partial coverage. Toggle `density` or `inverse` to inspect the pixels. |
+| Does the edge sit on the plate? | Use `plate_edges` for local offsets, then inspect the 10%, 50% and 90% contours with `edges`. Low contrast and competing gradients can make this inconclusive. |
+| Do splits leak or leave seams? | `compare` measures containment and overlap. `parts` checks the unclamped sum against a master. |
+| What changed since the last version? | Give `reference` a second project. Inspect `difference`, boundary agreement and soft alpha error. |
+
+In the [workspace](docs/workspace.md), select **Matte QC** to inspect saved mattes over a checkerboard, black, white or gray. Try these commands on the included project.
+
+```sh
+rotoisfun matte-check demo.roto --all --compact
+rotoisfun matte-check demo.roto --channel ring --first 1006 --last 1006
+mkdir -p delivery
+rotoisfun preview demo.roto --frame 1006 --channel ring --view density --output delivery/density.png
+rotoisfun guide matte-qc
+```
+
+[Read the QC playbook](docs/matte-qc.md) for the visual checks, thresholds, MCP arguments and revision workflow.
+
 ## Temporal stability
 
 A matte can jump a pixel and keep exactly the same area. `qc` checks the motion of the silhouette, looks for local changes that reverse on the next frame and flags one-frame flashes or dropouts. Inspect the reported frame and its neighbors against the plate.
@@ -193,7 +240,7 @@ rotoisfun qc demo.roto --channel ring --samples 8 --shutter 0.5
 rotoisfun render demo.roto --format exr --channel ring --output demo-exr --samples 8 --shutter 0.5 --check-temporal
 ```
 
-**`--check-temporal`** checks every delivered plane before publishing the directory. A wobble in the glass can hide inside a perfect car silhouette. For a multichannel EXR, a warning on any split or the combined alpha stops the render. The MCP equivalent is `"check_temporal": true`.
+**`--check-temporal`** checks every delivered plane before publishing the directory. A wobble in the glass can hide inside a perfect car silhouette. For a multichannel EXR or `png-splits`, a warning on any split or the combined alpha stops the render. The MCP equivalent is `"check_temporal": true`.
 
 For verified chatter in densely keyed splines, [`stabilize`](docs/temporal.md#correct-a-dense-track) lets you pin approved poses and limit corrections in pixels. Review the result at speed. Deliberate reversals can trigger warnings, and a slow drift can pass. See [what the checks measure](docs/temporal.md).
 
@@ -221,6 +268,7 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 | [Flame Batch](docs/hosts.md#autodesk-flame-batch) | A Python builder with one Tracer setup per vector channel and combined and split EXRs. Run it inside Flame to save a native `.batch`. |
 | [OpenEXR](docs/hosts.md#reference-mattes) | Premultiplied white RGBA half with combined alpha and named planes such as `paint.A`, `wheels.A` and `glass.A`. |
 | PNG | Straight white RGBA16 with linear coverage in alpha. Select a split with `--channel`. |
+| PNG splits | `png-splits` writes 16-bit grayscale mattes in one pass, organized as `alpha/matte.1001.png`, `hair/matte.1001.png` and so on. |
 
 Try the handoffs on the two-channel project from the quick start.
 
@@ -230,9 +278,10 @@ rotoisfun export demo.roto --channel ring --output delivery/ring.mask
 rotoisfun export demo.roto --output delivery/demo.py --samples 8 --shutter 0.5
 rotoisfun render demo.roto --output delivery/exr --format exr --samples 8 --shutter 0.5
 rotoisfun render demo.roto --output delivery/png --format png --channel ring
+rotoisfun render demo.roto --output delivery/splits --format png-splits
 ```
 
-**Check the handoff.** Keep generated media beside the scripts. A standalone `.mask` carries vectors only. Feather is approximate, XOR needs rebuilding in Flame and host motion blur needs setup. Compare with the rendered EXRs. Tests cover generated files and simulated hosts. Live validation in Flame and Nuke and inference with third-party checkpoints are still pending.
+**Check the handoff.** Keep generated media beside the scripts. A standalone `.mask` carries vectors only. Feather is approximate, XOR needs rebuilding in Flame and host motion blur needs setup. Compare with the rendered EXRs. Tests cover generated files and simulated hosts. Live validation in Flame and Nuke is still pending. The portrait studies used local RVM and MediaPipe models. The SAM and CorridorKey adapters need separate checkpoint validation.
 
 ## Parallel jobs and project files
 

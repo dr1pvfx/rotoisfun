@@ -60,6 +60,25 @@ impl Frame {
         Ok(())
     }
 
+    /// A coverage-only, full-resolution grayscale split for a matte reader.
+    pub fn gray_png(&self, path: &Path, channel: &str) -> Result<()> {
+        let data: Vec<u16> = self
+            .plane(channel)?
+            .par_iter()
+            .map(|a| (a * 65535. + 0.5) as u16)
+            .collect();
+        let image =
+            image::ImageBuffer::<image::Luma<u16>, _>::from_raw(self.width, self.height, data)
+                .context("invalid PNG dimensions")?;
+        let mut file = BufWriter::new(File::create(path)?);
+        image.write_with_encoder(PngEncoder::new_with_quality(
+            &mut file,
+            CompressionType::Fast,
+            FilterType::Up,
+        ))?;
+        file.flush()?;
+        Ok(())
+    }
     /// One flat part containing premultiplied white RGBA and named alpha planes.
     pub fn exr(&self, path: &Path) -> Result<()> {
         self.write_exr(path, &self.alpha, true)

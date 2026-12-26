@@ -145,13 +145,23 @@ pub struct Preview {
     project: PathBuf,
     #[arg(long)]
     frame: i32,
-    /// plate, overlay, alpha, black or white.
+    /// plate, overlay, alpha, black, white, gray, checker, inverse, edges, density, split, difference or overlap.
     #[arg(long, default_value = "overlay")]
     #[serde(default = "overlay")]
     view: String,
     #[arg(long, default_value = "alpha")]
     #[serde(default = "alpha")]
     channel: String,
+    /// Optional [left, top, width, height] in full plate pixels, before resizing.
+    #[arg(long, num_args = 4)]
+    #[serde(default)]
+    crop: Vec<u32>,
+    /// Second channel for difference or overlap. Defaults to the same channel in reference.
+    #[arg(long)]
+    compare: Option<String>,
+    /// Other .roto project for difference or overlap.
+    #[arg(long)]
+    reference: Option<PathBuf>,
     /// Longest edge in pixels. Zero for full size.
     #[arg(long, default_value_t = 1280)]
     #[serde(default = "max_size")]
@@ -166,15 +176,36 @@ pub struct Preview {
 impl Preview {
     pub fn image(self) -> Result<(Value, Vec<u8>)> {
         let p = load(&self.project)?;
-        media::preview(
-            &p,
-            self.frame,
-            &self.view,
-            &self.channel,
-            self.max,
-            self.samples,
-            self.shutter,
-        )
+        let comparison = matches!(self.view.as_str(), "difference" | "overlap");
+        ensure!(
+            comparison == (self.compare.is_some() || self.reference.is_some()),
+            "difference and overlap require compare or reference. Other views do not take a comparison"
+        );
+        let reference = self.reference.as_deref().map(load).transpose()?;
+        if let Some(other) = &reference {
+            crate::matte_check::compatible(&p, other, self.frame, self.frame)?;
+        }
+        let crop = if self.crop.is_empty() {
+            None
+        } else {
+            Some(
+                self.crop
+                    .as_slice()
+                    .try_into()
+                    .context("crop needs left, top, width, height")?,
+            )
+        };
+        media::Review {
+            view: &self.view,
+            channel: &self.channel,
+            max: self.max,
+            samples: self.samples,
+            shutter: self.shutter,
+            crop,
+            reference: reference.as_ref(),
+            compare: self.compare.as_deref(),
+        }
+        .image(&p, self.frame)
     }
 }
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -226,7 +257,7 @@ pub struct Render {
     /// New directory for matte.NNNN.png or matte.NNNN.exr.
     #[arg(long)]
     output: PathBuf,
-    /// png (16-bit RGBA) or exr (half RGBA plus named *.A planes).
+    /// png (16-bit RGBA), png-splits (16-bit grayscale folders), or exr (half RGBA plus named *.A planes).
     #[arg(long, default_value = "png")]
     #[serde(default = "png")]
     format: String,
@@ -257,8 +288,8 @@ impl Run for Render {
         let last = self.last.unwrap_or(p.last);
         p.range(first, last)?;
         ensure!(
-            matches!(self.format.as_str(), "png" | "exr"),
-            "choose png or exr"
+            matches!(self.format.as_str(), "png" | "png-splits" | "exr"),
+            "choose png, png-splits or exr"
         );
         let out = resolve(&self.output)?;
         ensure!(!out.exists(), "choose a new output directory");
@@ -267,8 +298,30 @@ impl Run for Render {
         let temp = tempfile::Builder::new()
             .prefix(".roto-render-")
             .tempdir_in(parent)?;
+        let split = self.format == "png-splits";
+        let mut folders = Vec::new();
+        if split {
+            ensure!(
+                self.channel.is_none(),
+                "png-splits writes every channel. Use png for a single RGBA matte"
+            );
+            folders.push(alpha());
+            folders.extend(p.channels());
+            for name in &folders {
+                fs::create_dir(temp.path().join(name)).with_context(|| {
+                    format!("creating split {name}. Check for case-insensitive name collisions")
+                })?;
+            }
+        }
         let start = Instant::now();
         let encode = |f: i32, frame: &render::Frame| {
+            if split {
+                let name = format!("matte.{f:04}.png");
+                for channel in &folders {
+                    frame.gray_png(&temp.path().join(channel).join(&name), channel)?;
+                }
+                return Ok(());
+            }
             let dest = temp.path().join(format!("matte.{f:04}.{}", self.format));
             match (self.format.as_str(), &self.channel) {
                 ("exr", None) => frame.exr(&dest),
@@ -283,7 +336,7 @@ impl Run for Render {
                 "temporal checks require at least three frames"
             );
             checked.push(self.channel.clone().unwrap_or_else(alpha));
-            if self.format == "exr" && self.channel.is_none() {
+            if (self.format == "exr" || split) && self.channel.is_none() {
                 checked.extend(p.channels());
             }
             // Scan the actual pre-encode samples in order. Each matte keeps
@@ -319,7 +372,7 @@ impl Run for Render {
         fs::rename(temp.path(), &out)?;
         let elapsed = start.elapsed().as_secs_f64();
         Ok(
-            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"seconds":elapsed,"temporally_checked":checked,"frames_per_second":(last-first+1) as f64/elapsed}),
+            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"seconds":elapsed,"temporally_checked":checked,"split_folders":folders,"frames_per_second":(last-first+1) as f64/elapsed}),
         )
     }
 }
@@ -457,7 +510,7 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, practice, tracking or tools
+    /// workflow, practice, tracking, matte-qc or tools
     section: Option<String>,
 }
 impl Run for Guide {
@@ -467,8 +520,9 @@ impl Run for Guide {
             "workflow" => include_str!("../skills/rotoisfun/SKILL.md"),
             "practice" => include_str!("../skills/rotoisfun/references/roto-practice.md"),
             "tracking" => include_str!("../skills/rotoisfun/references/tracking.md"),
+            "matte-qc" => include_str!("../docs/matte-qc.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
-            _ => bail!("choose workflow, practice, tracking or tools"),
+            _ => bail!("choose workflow, practice, tracking, matte-qc or tools"),
         };
         Ok(json!({"section":section,"markdown":text}))
     }

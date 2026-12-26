@@ -4,6 +4,10 @@ mod gmask;
 mod guided;
 mod helpers;
 mod hosts;
+mod matte_alignment;
+mod matte_check;
+mod matte_metrics;
+mod matte_views;
 mod mcp;
 mod media;
 mod model;
@@ -52,7 +56,7 @@ enum Action {
         #[arg(long)]
         json: Option<String>,
     },
-    /// Write a PNG for plate, overlay, alpha, black or white review.
+    /// Write a plate, composite, contour, density, overlap or difference PNG.
     Preview {
         #[command(flatten)]
         request: Preview,
@@ -96,6 +100,8 @@ enum Action {
     Export(Export),
     /// Check plate decoding, matte coverage and temporal stability across a range.
     Qc(Qc),
+    /// Check topology, edge quality, temporal stability and optional reference agreement.
+    MatteCheck(matte_check::Check),
     /// Print JSON Schema for .roto projects or edit arrays.
     Schema {
         #[arg(default_value = "project")]
@@ -194,6 +200,7 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
         Action::Render(p) => p.run()?,
         Action::Export(p) => p.run()?,
         Action::Qc(p) => p.run()?,
+        Action::MatteCheck(p) => p.run()?,
         Action::Schema { kind } => match kind.as_str() {
             "project" => json!(schemars::schema_for!(model::Project)),
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),

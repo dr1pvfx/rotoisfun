@@ -38,7 +38,21 @@ The stack evaluates from bottom to top within each channel. Start with **Add**. 
 
 Drag a timeline diamond to retime it to an empty frame. Wheel over the ruler to zoom, Shift-wheel to pan or wheel over the names to reach additional tracks. Drag the top edge of the timeline to resize. Playback waits for frames to decode and can run slower than the shot rate.
 
-**Overlay** tints individual vectors to help with picking. **Matte** on unsaved edits shows an approximate browser render of the vectors with a draft label. Save to see the Rust compositor include enabled raster sources and calculate feathering. Use the channel dropdown beside Matte to isolate a named channel or select Alpha for the union. The saved viewer matte is an 8-bit preview at the selected frame with no shutter integration. Use CLI or MCP renders to check motion blur and delivery precision.
+**Overlay** tints individual vectors to help with picking. **Matte** shows the selected alpha. Use the channel dropdown to isolate a named split or choose **Alpha** for the union.
+
+## Review a matte
+
+Choose **Matte QC** beside **Matte** and pick a view. The selected channel stays active when switching views. Step with the arrow keys, press **0** for actual pixels and **3** to return to the plain matte.
+
+| View | What to look for |
+| --- | --- |
+| **Edges** | Cyan, yellow and coral follow the 10%, 50% and 90% alpha contours on the plate. Check for drift and changing edge width. |
+| **Density** | Violet reveals faint coverage, blue to teal shows midtones and orange marks nearly opaque pixels. Check the black background and white core. |
+| **Inverse** | Inspect gaps and tiny leaks with the matte polarity reversed. |
+| **Black**, **White**, **Gray**, **Checker** | Composite the plate over contrasting backgrounds to expose fringes. |
+| **Split** | Compare the original plate on the left with a magenta composite on the right. |
+
+Unsaved edits show a labeled vector draft. Save to restore the selected QC view with raster inputs and feathering from the Rust compositor. The workspace displays an 8-bit preview at one instant. Use [CLI or MCP matte QC](matte-qc.md) for shutter sampling, channel comparisons and temporal checks.
 
 ## Sharing a shot with an agent
 

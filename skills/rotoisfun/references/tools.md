@@ -45,6 +45,20 @@ For an exported matte from Sammie-Roto or another tool, use this edit with match
 
 For a rough full-shot raster, try the built-in `guided` helper with `{"raster":"rough","radius":5,"epsilon":0.001}` and the same output channel. It fits coverage to local plate luminance and disables the original layer. Check for background texture leaking into the edge, especially on similarly bright surfaces. Disable the new result and re-enable the original if worse. Compare the [guided filtering paper](https://pubmed.ncbi.nlm.nih.gov/23599054/).
 
+## Inspect matte quality
+
+Call MCP `guide` with `{"section":"matte-qc"}` for the professional review workflow. A small first call is `matte_check` with `{"project":"shot.roto","all":true,"compact":true,"samples":8,"shutter":0.5}`. Check individual channels, including those hidden by opaque layers.
+
+```sh
+rotoisfun matte-check shot.roto --all --compact --samples 8 --shutter 0.5
+rotoisfun matte-check shot.roto --channel hair --first 1006 --last 1006 --plate-edges --samples 8
+rotoisfun preview shot.roto --channel hair --frame 1006 --view edges --crop 120 90 300 180 --max 0 --samples 8 --output edge.png
+rotoisfun matte-check shot.roto --channel eyes --compare face --samples 8
+rotoisfun matte-check shot.roto --channel alpha --parts hair --parts clothing --parts skin --samples 8
+```
+
+For a nested split check `comparison.metrics.extra_pixels.max` and inspect the peak with `overlap`. For a partition check `reconstruction.metrics.max_error`. Leave nested features out of the sum. Use `--reference old.roto` and `preview --view difference` to see the direction and location of changes. Specify `crop` as a full-plate [left, top, width, height] array in MCP. The returned origin plus scaled preview coordinates maps back to the full plate.
+
 ## Resolve temporal flags
 
 Run `qc` for each requested split and `alpha`. Read `temporal.checked_windows`, `temporal.flag_count` and `first_flags`. Use `--first` and `--last` to narrow long reports. Preview the plate, alpha and overlay at the suspect frame and two frames each way. A `tile_origin` gives the top left of a suspect region in plate pixels. A single-frame dropout may indicate missing helper coverage. Re-run the affected track from a verified pose or patch that interval manually.
@@ -69,6 +83,6 @@ rotoisfun export shot.roto --channel wheel --output delivery/wheel.mask
 rotoisfun export shot.roto --output delivery/shot.py --samples 8 --shutter 0.5
 ```
 
-For crisp graphics with no observed motion blur use `--samples 1 --shutter 0`. PNG is straight white RGBA16. EXR is premultiplied white RGBA half with `<channel>.A` split planes unless a single channel was selected. `alpha` is the union. Nuke receives editable curves plus reads for enabled rasters, with approximate feather. For Flame, use a separate `.mask` per channel to keep holdouts local. Load it in GMask Tracer. Only enabled vector shapes become splines. Inspect the returned shape count, skipped rasters and warnings. Verify the first and last keyed poses, a deforming in-between, holds and subtractive regions. Blur and tangent interpolation can differ. Rebuild XOR in Flame. Retain the reference EXRs for raster coverage and exact blur.
+For crisp graphics with no observed motion blur use `--samples 1 --shutter 0`. PNG is straight white RGBA16. Use `--format png-splits` without `--channel` for one 16-bit grayscale folder per channel plus `alpha` in a single render. EXR is premultiplied white RGBA half with `<channel>.A` split planes unless a single channel was selected. `alpha` is the union. Nuke receives editable curves plus reads for enabled rasters, with approximate feather. For Flame, use a separate `.mask` per channel to keep holdouts local. Load it in GMask Tracer. Only enabled vector shapes become splines. Inspect the returned shape count, skipped rasters and warnings. Verify the first and last keyed poses, a deforming in-between, holds and subtractive regions. Blur and tangent interpolation can differ. Rebuild XOR in Flame. Retain the reference EXRs for raster coverage and exact blur.
 
 A `.py` export generates a Python Batch builder, an editable GMask Tracer setup per vector split and rendered matte clips. Running the builder inside Flame creates a new group and saves a native .batch. Report this as pending until performed and checked. Preserve any adjacent media folders. Do not modify a live host project without authorization.

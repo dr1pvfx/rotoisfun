@@ -93,6 +93,7 @@ let project,
   locked = new Set();
 let tool = "select",
   view = "overlay",
+  review = "",
   lines = true,
   tint = true,
   ghosts = false;
@@ -734,10 +735,12 @@ function clearImages() {
 }
 const capacity = () => clamp(Math.floor((96 * 1024 ** 2) / (project.width * project.height * 4)), 1, 24);
 function frameURL(t) {
-  if (view === "matte")
-    return dirty || drag?.changed
-      ? null
-      : "matte/" + t + "?rev=" + project.revision + "&channel=" + ($("plane").value || "alpha");
+  if (view === "matte") {
+    if (dirty || drag?.changed) return null;
+    const channel = $("plane").value || "alpha";
+    const path = `matte/${t}?rev=${project.revision}&channel=${channel}`;
+    return review ? path + "&view=" + review : path;
+  }
   return project.source ? "frame/" + t : null;
 }
 function fetchFrame(path) {
@@ -925,9 +928,11 @@ function draw() {
   if (playing && capacity() > 1) fetchFrame(frameURL(frame < project.last ? frame + 1 : project.first));
   const image = images.get(path);
   const state = preview
-    ? rasters().length
-      ? "Vector draft · save to include rasters"
-      : "Vector draft · save for final alpha"
+    ? review
+      ? "Vector draft · save for matte QC"
+      : rasters().length
+        ? "Vector draft · save to include rasters"
+        : "Vector draft · save for final alpha"
     : !path
       ? "No plate linked"
       : failed === path
@@ -1009,14 +1014,26 @@ click("tint", () => {
   $("tint").classList.toggle("on", tint);
   draw();
 });
-function setView(mode) {
-  if (draft.length) return toast("Finish or cancel the open spline first.");
+function setView(mode, inspection = "") {
+  const menu = $("review");
+  if (draft.length) {
+    menu.value = review;
+    return toast("Finish or cancel the open spline first.");
+  }
   view = mode;
+  review = inspection;
+  menu.value = review;
+  menu.title = menu.selectedOptions[0].title || "Inspect a saved matte";
+  menu.classList.toggle("on", !!review);
   $("plane").hidden = view !== "matte";
   $("res").hidden = view === "matte";
-  all("[data-view]").forEach(el => el.classList.toggle("on", el.dataset.view === view));
+  all("[data-view]").forEach(el => el.classList.toggle("on", !review && el.dataset.view === view));
   showLines(mode === "overlay");
 }
+$("review").onchange = () => {
+  $("review").blur();
+  setView("matte", $("review").value);
+};
 $("plane").onchange = () => {
   $("plane").blur();
   draw();

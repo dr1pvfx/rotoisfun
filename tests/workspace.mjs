@@ -87,6 +87,25 @@ test("edit animated splines, save and protect concurrent revisions", { timeout: 
   const split = main.waitForResponse(r => r.url().includes("channel=subject"));
   await main.locator("#plane").selectOption("subject");
   assert.equal((await split).status(), 200);
+  const review = main.locator("#review");
+  assert.equal(await review.inputValue(), "");
+  for (const view of ["edges", "density", "inverse", "black", "white", "gray", "checker", "split"]) {
+    const request = main.waitForResponse(r => new URL(r.url()).searchParams.get("view") === view);
+    await review.selectOption(view);
+    const response = await request;
+    assert.equal(response.status(), 200);
+    assert.equal(new URL(response.url()).searchParams.get("channel"), "subject");
+    const png = join(dir, view + ".png");
+    execFileSync(binary, [
+      "preview", file, "--channel", "subject", "--frame", "1002", "--view", view, "--output", png,
+    ]);
+    assert.ok((await response.body()).equals(readFileSync(png)), view + " must match native preview");
+  }
+  await tap("3");
+  assert.equal(await review.inputValue(), "");
+  assert.equal(await main.locator("#plane").inputValue(), "subject");
+  assert.equal((await main.request.get(url + "matte/1002?view=unknown")).status(), 400);
+  assert.equal((await main.request.get(url + "matte/1002?view=edges&rev=0")).status(), 409);
   await stale.locator('[data-tool="pen"]').click();
   for (const [x, y] of [
     [120, 200],
@@ -95,6 +114,9 @@ test("edit animated splines, save and protect concurrent revisions", { timeout: 
   ])
     await stale.locator("#canvas").click({ position: { x, y } });
   await stale.keyboard.press("Enter");
+  await stale.locator("#review").selectOption("density");
+  assert.match(await stale.locator("#viewerState").textContent(), /Vector draft/);
+  assert.equal(await stale.evaluate(() => document.body.scrollWidth <= innerWidth), true);
   await stale.locator("#save").click();
   await stale.locator("dialog[open]").waitFor();
   assert.match(await stale.locator("#modalHeading").textContent(), /changed/);

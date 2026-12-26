@@ -71,12 +71,14 @@ button:focus-visible, input:focus, select:focus { outline: 1px solid var(--accen
 .primary:hover:not(:disabled), .toolbox button.on:hover:not(:disabled) { color: #101409; background: #d7ff9f }
 #save { margin-left: 7px; height: 30px }
 main { display: grid; grid-template-columns: minmax(0, 1fr) var(--inspector); position: relative; min-height: 0 }
-#canvasArea { display: grid; grid-template-rows: 40px minmax(0, 1fr) min(50%,var(--timeline)); min-height: 0; min-width: 0 }
+#canvasArea { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 40px minmax(0, 1fr) min(50%,var(--timeline)); min-height: 0; min-width: 0; container-type: inline-size }
 .viewport-head, .transport { background: var(--panel) }
 .viewport-head { border-bottom: 1px solid var(--line); padding-left: 10px; gap: 2px }
 .group { padding: 2px; border-radius: 6px; background: var(--bg) }
 .group button { padding: 0 12px; height: 24px; font-size: 11px }
-.group button.on, .group button.on:hover:not(:disabled) { background: #393c44; color: white }
+.group button.on, .group button.on:hover:not(:disabled), #review.on { background: #393c44; color: white }
+#views { flex-shrink: 0 }
+#review { width: 82px; height: 24px; padding: 0 4px; background: var(--bg); color: #bfc4ce; border: 0; font-size: 11px }
 #res, #fps { margin-left: 10px }
 #plane { width: clamp(90px,14vw,156px); margin-left: 6px; font-size: 11px }
 #zoom { min-width: 47px; font-size: 11px }
@@ -204,6 +206,12 @@ body.wide #inspector { display: none }
   .transport, .viewport-head { gap: 0; padding-inline: 6px }
   .form label:not(.unit), .field { grid-template-columns: 80px minmax(0, 1fr) }
 }
+@container (max-width: 680px) {
+  .group button { padding-inline: 6px }
+}
+@container (max-width: 590px) {
+  .viewport-head #zoomOut, .viewport-head #zoomIn, .viewport-head .divider { display: none }
+}
 @media (max-width: 754px) {
   main { grid-template-columns: minmax(0, 1fr) }
   #inspector { position: absolute; inset: 40px 0 0 auto; width: var(--inspector); box-shadow: -8px 0 20px #0004 }
@@ -214,16 +222,22 @@ body.wide #inspector { display: none }
 }
 @media (max-width: 530px) {
   #zoomOut, #zoomIn, #first, #last, .divider, #tint, #ghosts { display: none }
-  .group button { padding-inline: 6px }
   #brief { font-size: 0; gap: 0 }
   #save { padding: 0 7px }
   #frame { width: 57px }
   .toolbox { left: 5px }
   .viewport-head:has(#plane:not([hidden])) #zoom { display: none }
-  #plane { width: 75px }
+  #plane { width: 75px; margin-left: 3px; padding: 0 2px }
+  #review { width: 76px }
 }
 @media (max-width: 380px) {
   #zoom, #range { display: none }
   .brand { display: none }
   .filename { font-size: 11px }
+  .group button { padding-inline: 3px }
+}
+@media (max-width: 365px) {
+  .viewport-head > button { min-width: 22px; padding-inline: 2px }
+  #views button { font-size: 10px; padding-inline: 2px }
+  #review { width: 68px; font-size: 10px; padding: 0 2px }
 }

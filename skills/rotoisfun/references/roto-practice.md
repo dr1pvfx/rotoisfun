@@ -26,6 +26,10 @@ Compare the [Foundry Roto reference](https://learn.foundry.com/nuke/content/refe
 
 ## Review
 
+Use `guide matte-qc` to plan the pass. Inspect the bare curve with no added shutter, then the intended blur over contrasting backgrounds. Check [edge density and the inverted matte](https://borisfx.com/documentation/silhouette-2026.0/Silhouette-2026/User%20Interface-Viewer.html) as well as color overlays. See [fxguide’s discussion of consistent roto](https://www.fxguide.com/fxfeatured/the-art-of-roto-2011/) for the importance of judging motion between poses.
+
+For portraits, keep the hair alpha continuous. Separate the facial envelope from exposed skin and neck. Fit the eyelid openings, clip iris arcs to those openings and inspect both sides of blinks. A true closure can produce an empty matte for a few frames. Keep that timing when stabilizing. Check curls crossing a collar, buttonholes and small gaps between strands on both sides of each movement. Judge the result at delivery size and speed.
+
 Watch the matte in motion against the plate. For a rigid pan, follow a small detail such as a wheel hub and check whether the edge changes position relative to that detail. Inspect the combined alpha for seams between split mattes. Two adjacent edges at 50% coverage yield only 75% when composited over each other. Where the subject is opaque, tuck one split under the other far enough to cover the transition. Preserve genuine holes and transparent detail.
 
 Treat position reversals, coverage pulses and local alpha changes as review cues. Cuts, contact, fast rotations and occlusions can trigger legitimate changes. For wobbly raster mattes, repair tracking or propagation from a good frame, preserve soft coverage and add local spline corrections. Averaging unaligned frames can leave a moving double edge.
