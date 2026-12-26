@@ -1,4 +1,5 @@
 mod api;
+mod assess;
 mod backends;
 mod edit;
 mod fusion;
@@ -56,6 +57,12 @@ enum Action {
     Init(Init),
     /// Read the inventory or fetch one shape.
     Inspect(Inspect),
+    /// Scan every plate frame for difficulty and write numbered review sheets.
+    Assess(assess::Assess),
+    /// Read one page of per-frame signals and its PNG path.
+    AssessPage(assess::AssessPage),
+    /// Validate visual classifications and propose tools per target and interval.
+    Plan(assess::Plan),
     /// Apply a JSON array of edits from stdin, a file, or --json.
     Apply {
         project: PathBuf,
@@ -145,6 +152,9 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
     let v = match cli.command {
         Action::Init(p) => p.run()?,
         Action::Inspect(p) => p.run()?,
+        Action::Assess(p) => p.run()?,
+        Action::AssessPage(p) => p.image()?.0,
+        Action::Plan(p) => p.run()?,
         Action::Apply {
             project,
             revision,

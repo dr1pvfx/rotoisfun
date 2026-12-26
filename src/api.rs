@@ -551,7 +551,7 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, practice, tracking, matte-qc, fusion, surface or tools
+    /// workflow, shot-planning, practice, tracking, matte-qc, fusion, surface or tools
     section: Option<String>,
 }
 impl Run for Guide {
@@ -559,13 +559,16 @@ impl Run for Guide {
         let section = self.section.as_deref().unwrap_or("workflow");
         let text = match section {
             "workflow" => include_str!("../skills/rotoisfun/SKILL.md"),
+            "shot-planning" => include_str!("../skills/rotoisfun/references/shot-planning.md"),
             "practice" => include_str!("../skills/rotoisfun/references/roto-practice.md"),
             "tracking" => include_str!("../skills/rotoisfun/references/tracking.md"),
             "matte-qc" => include_str!("../docs/matte-qc.md"),
             "fusion" => include_str!("../docs/fusion.md"),
             "surface" => include_str!("../docs/surface.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
-            _ => bail!("choose workflow, practice, tracking, matte-qc, fusion, surface or tools"),
+            _ => bail!(
+                "choose workflow, shot-planning, practice, tracking, matte-qc, fusion, surface or tools"
+            ),
         };
         Ok(json!({"section":section,"markdown":text}))
     }

@@ -42,6 +42,9 @@ fn keyed_curves_roundtrip_and_atomic_conflict() {
         ],
     );
     let example = include_str!("../skills/rotoisfun/references/tools.md")
+        .split("## Inspect and edit")
+        .nth(1)
+        .unwrap()
         .split("```json")
         .nth(1)
         .unwrap()
@@ -437,6 +440,62 @@ fn native_mcp_stdio_roundtrip() {
     args["revision"] = json!(1);
     send(request(29, "track", args));
     assert_eq!(read()["result"]["isError"], true);
+    // Exercise the labels from the published skill directly via stdio.
+    let recipe = include_str!("../skills/rotoisfun/references/tools.md")
+        .split("## Assess and plan")
+        .nth(1)
+        .unwrap()
+        .split("```json")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    let labels: Value = serde_json::from_str(recipe).unwrap();
+    send(request(30, "guide", json!({"section":"shot-planning"})));
+    assert_eq!(
+        read()["result"]["structuredContent"]["markdown"],
+        include_str!("../skills/rotoisfun/references/shot-planning.md")
+    );
+    send(request(
+        31,
+        "init",
+        json!({"project":"brief.roto","source":"motion.1.png","first":1001,"last":1080}),
+    ));
+    assert_eq!(read()["result"]["structuredContent"]["last"], 1080);
+    send(request(
+        32,
+        "assess",
+        json!({"project":"brief.roto","output":"review"}),
+    ));
+    let scan = read();
+    assert_eq!(scan["result"]["structuredContent"]["frames_scanned"], 80);
+    send(request(
+        33,
+        "assess_page",
+        json!({"assessment":"review","page":7}),
+    ));
+    let sheet = read();
+    assert_eq!(sheet["result"]["content"][1]["mimeType"], "image/png");
+    assert_eq!(
+        sheet["result"]["structuredContent"]["frames"][7]["frame"],
+        1080
+    );
+    let mut plan = json!({"project":"brief.roto","assessment":"review","labels":labels});
+    send(request(34, "plan", plan.clone()));
+    let response = read();
+    let intervals = &response["result"]["structuredContent"]["intervals"];
+    assert_eq!(intervals[1]["tools"]["method"], "absent");
+    assert_eq!(intervals[2]["visual"]["first"], 1035);
+    plan["output"] = json!("../out-of-scope.json");
+    send(request(35, "plan", plan));
+    assert!(read().to_string().contains("outside MCP root"));
+    send(request(
+        36,
+        "assess_page",
+        json!({"assessment":"../review","page":1}),
+    ));
+    assert!(read().to_string().contains("outside MCP root"));
     drop(input);
     assert!(child.wait().unwrap().success());
 }
@@ -476,6 +535,8 @@ fn movie_index_and_frame_rate() {
     );
     assert_eq!(init["last"], 1005);
     assert_eq!(init["fps"], 25.);
+    let assessment = cli(root, &["assess", "test.roto", "--output", "review"]);
+    assert_eq!(assessment["frames_scanned"], 5);
     let qc = cli(root, &["qc", "test.roto"]);
     assert_eq!(qc["flag_count"], 5);
     for f in ["1001", "1005"] {

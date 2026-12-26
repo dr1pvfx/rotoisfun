@@ -6,7 +6,8 @@ Reproduce the behavior on a fresh synthetic shot first. Check the installed exec
 
 | Change | Files and expectations |
 | --- | --- |
-| Public operation | `src/api.rs` holds typed requests and `Run`. The CLI in `src/main.rs` and tools in `src/mcp.rs` share execution. `preview` and `track` can return image content. |
+| Public operation | `src/api.rs` holds typed requests and `Run`. The CLI in `src/main.rs` and tools in `src/mcp.rs` share execution. `assess_page`, `preview` and `track` can return image content. |
+| Shot assessment | `src/assess.rs` streams the plate into paged review data. See `src/assess/metrics.rs` for image signals, `sheet.rs` for thumbnails and `plan.rs` for visual labels and recommendations. Keep pixel cues separate from target identification. Test page boundaries, full target coverage, false screens, occlusions, cuts and fallback behavior with `cargo test --locked --test assess`. Update `guide shot-planning` and `guide tools` when routes change. |
 | Project or mutation | `src/model.rs` defines shapes, keys and rasters. `src/edit.rs` handles atomic edit arrays. `src/store.rs` resolves paths, locks and persists revisions. Read `docs/format.md`. |
 | Decode and render | `src/media.rs` reads plates, sequences and masks. `src/render.rs` composes layers and writes PNG and EXR. `src/trace.rs` turns a raster exterior into a vector. |
 | Motion | `src/track.rs` handles translation. `src/motion.rs` and `src/motion/` implement point probes, flow, fitting and spline propagation. See `docs/tracking.md` and `examples/check_tracking.py`. |

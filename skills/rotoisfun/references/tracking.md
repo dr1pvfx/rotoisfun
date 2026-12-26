@@ -1,6 +1,6 @@
 # Tracking with rotoisfun
 
-Call `trackers` for the installed methods, then `preview` the plate at the start, middle and end of the move. Choose a hero pose with useful detail. Keep reference points in **full-size top-left pixels**. Set `search` a little above the greatest expected displacement on either axis in one frame. A huge search can find another copy of a repeated pattern.
+Start from the reviewed [shot plan](shot-planning.md). Call `trackers` for installed methods, then `preview` the plate around motion changes within a continuous interval. Choose a hero pose with useful detail. Keep reference points in **full-size top-left pixels**. Set `search` a little above the greatest expected displacement on either axis in one frame. A huge search can find another copy of a repeated pattern.
 
 ## Probe before committing
 

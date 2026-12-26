@@ -1,5 +1,7 @@
 # Edge and motion decisions
 
+Use the [every-frame shot plan](shot-planning.md) to decide which edges need shapes, soft coverage or a combination.
+
 ## Block motion before detail
 
 Watch the motion in both directions. Mark entrances, exits, pose extremes, contact, reversals, sharp velocity changes, profile changes and occlusion boundaries. Start a part on a clear representative pose. For a walking subject, separate upper arm, forearm and hand, overlap inside the sleeve, and use a separate holdout for an intervening railing. For a wheel, separate outer tire, inner opening and any visible spokes. Maintain overlap on opaque interiors. Avoid overlapping two semitransparent shapes at the silhouette, where over-compositing would increase coverage.

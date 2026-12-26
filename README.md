@@ -11,7 +11,8 @@ Configure my choice and connect stdio MCP to that shots folder. Preserve
 my other client settings and keep credentials in my environment.
 Verify CLI and MCP with the bundled synthetic smoke test. Ask before
 sending footage to a service, downloading weights or incurring costs.
-Tell me what passed, what still needs setup and how to start a shot.
+Show me how to assess every frame and plan each target before tracking
+or inference. Tell me what passed and what still needs setup.
 ```
 
 [Setup and development skill](skills/rotoisfun-dev/SKILL.md) · [Choose an inference backend](docs/backends.md) · [Artist skill](skills/rotoisfun/SKILL.md)
@@ -24,6 +25,7 @@ Tell me what passed, what still needs setup and how to start a shot.
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
   <a href="#connect-an-agent">MCP &amp; CLI</a> &nbsp;·&nbsp;
   <a href="docs/workspace.md">Spline editor</a> &nbsp;·&nbsp;
+  <a href="#plan-the-shot">Shot planning</a> &nbsp;·&nbsp;
   <a href="#motion-tracking">Tracking</a> &nbsp;·&nbsp;
   <a href="#portrait-studies">Portraits</a> &nbsp;·&nbsp;
   <a href="#combining-model-outputs">Fusion</a> &nbsp;·&nbsp;
@@ -75,6 +77,47 @@ node examples/showcase/check-reel.cjs coast-run/coast.roto coast-run/reel.gif
 ```
 
 The [motion check](examples/showcase/check-reel.cjs) decodes the final GIF and compares each matte's center of coverage with the authored motion across all 49 frames. The demo car translates as a rigid unit, so this gives us a known reference. The check fails at a deviation of 0.1 displayed pixels or more. It measures whole-matte motion and can miss local edge defects.
+
+</details>
+
+## Plan the shot
+
+> Roto the car, the driver’s curls through the open window and the sky. Show me which frames need hand work. Keep the gaps in the trees.
+
+Three edges can need three different treatments on the same frame. The [artist skill](skills/rotoisfun/SKILL.md) starts each new plate with a visual breakdown before committing to a track or a model.
+
+| What the agent sees | Where to start | What to check |
+| --- | --- | --- |
+| Painted panel or badge | Sparse Béziers and a motion probe on seams or trim | Moving reflections, perspective turns and changing silhouettes |
+| Window | Track the rim and split the aperture from reflections | Transmission and the view through the glass |
+| Curls against a natural background | Subject selector, soft detail matte and a trimap | Flyaways, collar gaps and moving strands |
+| Natural sky | Follow the skyline and constrain a sky-white selection | Holes through branches, wires, clouds and blue props |
+| Confirmed green or blue screen | [CorridorKey 2](docs/corridorkey.md) if registered, native chroma for a rough key | Matching wardrobe, spill, hair and blur |
+| A blink or a brief occlusion | Hand-key partial visibility, end the shape at full closure and restart on reveal | No invented coverage during the gap |
+
+**1 · Scan.** `assess` decodes the whole range once and saves numbered sheets and per-frame JSON in a new local directory. It flags changes, fine texture, soft edges, low contrast, possible cuts and possible backing colors. Each frame gets a provisional easy, medium or hard rating. The scan does not run inference.
+
+**2 · Look.** The agent opens every `assess_page` in order, then uses full-resolution `preview` crops to resolve small or ambiguous edges. A blue sky can fill most of the picture. Only a visually confirmed backing should trigger a screen workflow.
+
+**3 · Choose.** `plan` takes the agent’s observations and proposes tools for each target and interval. It rejects missing frames, overlaps, unresolved cut candidates and tracks planned across confirmed cuts. The material and backing are separate choices, so hair on a blue screen gets a screen key and a strand pass. An uncertain target goes back for review.
+
+[Shot planning guide](skills/rotoisfun/references/shot-planning.md) · [MCP and CLI examples with labels](skills/rotoisfun/references/tools.md#assess-and-plan)
+
+<details>
+<summary><b>See a numbered review page from Coast Run</b> &nbsp;·&nbsp; Frames 1013–1024</summary>
+
+[![Twelve consecutive Coast Run frames with absolute frame labels above each image](docs/images/coast-assessment.png)](docs/images/coast-assessment.png)
+
+The body moves as a unit. The spokes turn inside the rims. Track the number and seams for the paint pass. The wheels need their own shapes, even on an easy shot. The [example labels](examples/showcase/coast-labels.json) classify the illustrated glass as a flat graphic and call out the low contrast under the tires.
+
+After generating the example above, try the same plan from the checkout.
+
+```sh
+rotoisfun assess coast-run/coast.roto --output coast-run/review
+rotoisfun assess-page coast-run/review --page 2
+rotoisfun plan coast-run/coast.roto --assessment coast-run/review \
+  --labels examples/showcase/coast-labels.json --output coast-run/review/plan.json
+```
 
 </details>
 
@@ -171,6 +214,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 
 | What the agent needs | What it can request |
 | --- | --- |
+| Classify every frame | `assess` writes review pages, `assess_page` returns the PNG and signals, and `plan` checks the visual breakdown. |
 | Find the edge | `preview` returns the plate, an overlay or a matte at a chosen frame and size. |
 | Read just enough geometry | `inspect` returns a shot summary or one shape sampled at a frame. |
 | Fix a drifting contour | `apply` commits a batch of point, tangent and key edits together. A stale revision is rejected. |
@@ -211,7 +255,7 @@ Use absolute paths to the installed executable and shot directory. This example 
 }
 ```
 
-Clients without a skill loader can call `guide` with `workflow`, `tools`, `tracking`, `matte-qc` or `practice` as the section.
+Clients without a skill loader can call `guide` with `workflow`, `shot-planning`, `tools`, `tracking`, `matte-qc`, `fusion`, `surface` or `practice` as the section.
 
 </details>
 
@@ -222,10 +266,14 @@ Use `rotoisfun guide tools` for [recipes](skills/rotoisfun/references/tools.md) 
 
 ```sh
 rotoisfun init shot.roto --source plate.mov --first 1001 --brief "Visible red sign. Exclude the post."
+rotoisfun assess shot.roto --output review-v1
+rotoisfun assess-page review-v1 --page 1
 rotoisfun preview shot.roto --view plate --frame 1001 --output start.png
 ```
 
 For a numbered sequence use `--source 'plate.####.exr' --first 1001 --last 1080 --fps 24`. The plate can also be a still. JPEG, PNG, TIFF, WebP, BMP and RGB(A) EXR have native readers. Movie frame zero maps to the project's first frame. Review images and the built-in tracker use 8-bit RGB. Make a display-ready proxy at identical dimensions for log or HDR review when needed.
+
+Open all review sheets and prepare [visual labels](skills/rotoisfun/references/tools.md#assess-and-plan) for the actual range. Run `rotoisfun plan shot.roto --assessment review-v1 --labels labels.json --output review-v1/plan.json`.
 
 Substitute the sign's actual coordinates for this example. The revision is returned by each edit. A planar track uses texture across the sign and preserves existing poses. Check the returned inliers, RMS error and any early stop. Use only a range inside the shot.
 

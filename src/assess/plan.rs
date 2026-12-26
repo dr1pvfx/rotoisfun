@@ -1,0 +1,328 @@
+//! Translate reviewed shot labels into per-part tool choices. The numeric
+//! prescan supplies review cues, never the identity of a subject or screen.
+use super::{Difficulty, Index};
+use crate::{api::Run, helpers, store};
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::PathBuf,
+};
+
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    project: PathBuf,
+    /// Directory from assess on this plate and revision.
+    #[arg(long)]
+    assessment: PathBuf,
+    /// Visual review object. CLI takes the path to a JSON file.
+    #[arg(long, value_parser=parse_file, value_name="FILE")]
+    labels: Labels,
+    /// Optional new JSON file recording labels and recommended tools.
+    #[arg(long)]
+    output: Option<PathBuf>,
+}
+
+fn parse_file(path: &str) -> Result<Labels> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Labels {
+    /// Each named part needs ordered inclusive intervals covering the whole shot.
+    targets: BTreeMap<String, Vec<Span>>,
+    /// First frame AFTER each visually confirmed cut, including missed cuts.
+    #[serde(default)]
+    cuts: BTreeSet<i32>,
+    /// Candidate frame numbers visually confirmed to be continuous action.
+    #[serde(default)]
+    dismissed: BTreeSet<i32>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Span {
+    first: i32,
+    last: i32,
+    subject: Subject,
+    screen: Screen,
+    difficulty: Difficulty,
+    /// What you saw at this edge that justifies the decision.
+    note: String,
+    #[serde(default)]
+    risks: Vec<Risk>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Subject {
+    Rigid,
+    Deforming,
+    Hair,
+    Glass,
+    Sky,
+    Absent,
+    Uncertain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Screen {
+    None,
+    Green,
+    Blue,
+    Uncertain,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Risk {
+    Blink,
+    Occlusion,
+    Blur,
+    FineGaps,
+    LowContrast,
+    Perspective,
+    Spill,
+    Reflections,
+}
+
+impl Labels {
+    fn validate(&self, index: &Index) -> Result<()> {
+        ensure!(!self.targets.is_empty(), "supply at least one target");
+        ensure!(
+            self.cuts.is_disjoint(&self.dismissed),
+            "a cut cannot also be dismissed"
+        );
+        for &f in self.cuts.union(&self.dismissed) {
+            ensure!(
+                f > index.first && f <= index.last,
+                "invalid transition frame {f}"
+            );
+        }
+        for (name, spans) in &self.targets {
+            ensure!(!name.trim().is_empty(), "empty target name");
+            let mut expected = index.first;
+            for s in spans {
+                ensure!(
+                    s.first == expected && s.first <= s.last && s.last <= index.last,
+                    "{name} needs ordered gapless intervals, expected frame {expected}"
+                );
+                ensure!(
+                    !s.note.trim().is_empty(),
+                    "{name} needs a visual reason at {expected}"
+                );
+                if let Some(cut) = self
+                    .cuts
+                    .range((
+                        std::ops::Bound::Excluded(s.first),
+                        std::ops::Bound::Included(s.last),
+                    ))
+                    .next()
+                {
+                    anyhow::bail!(
+                        "{name} spans a confirmed cut at {cut}, start a new interval there"
+                    );
+                }
+                ensure!(
+                    s.subject != Subject::Sky || !matches!(s.screen, Screen::Green | Screen::Blue),
+                    "{name} at {expected}: label a natural sky with screen none. For stage footage label the foreground."
+                );
+                expected = s.last + 1;
+            }
+            ensure!(
+                expected == index.last + 1,
+                "{name} missing frames {expected}..{}",
+                index.last
+            );
+        }
+        Ok(())
+    }
+}
+
+fn route(s: &Span, available: &Value) -> Value {
+    let has = |name: &str| {
+        available
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == name))
+    };
+    if s.subject == Subject::Absent {
+        return json!({"method":"absent","actions":["End visible shapes and mask out raster coverage. Check for zero coverage. Restart on re-entry."]});
+    }
+    if s.subject == Subject::Uncertain || s.screen == Screen::Uncertain {
+        return json!({"method":"review","actions":["Inspect full-size plate crops and adjacent frames. Resolve the subject and backing before solving."]});
+    }
+    let screen = s.screen != Screen::None;
+    let mut actions = vec![];
+    let mut key = Value::Null;
+    if screen {
+        key = if has("corridorkey2") {
+            actions.push("CorridorKey 2 defaults here assume display-coded footage. Set linear to true for scene-linear sequences.");
+            json!({"helper":"corridorkey2","options":{}})
+        } else {
+            actions.push("CorridorKey 2 is unregistered. Treat the native dominance key as a rough start and protect matching colors.");
+            json!({"helper":"chroma","options":{"screen":s.screen}})
+        };
+        actions.push("Test the key on an isolated shot. Check garbage matte, core, spill and the soft edge separately.");
+    }
+    let short = s.last - s.first < 2;
+    let interrupted = s
+        .risks
+        .iter()
+        .any(|r| matches!(r, Risk::Occlusion | Risk::Blink));
+    let method = match s.subject {
+        Subject::Rigid | Subject::Deforming if short => {
+            actions.push("Key visible coverage directly on each frame. Check continuity into both neighbors.");
+            "manual_keys"
+        }
+        Subject::Deforming if interrupted => {
+            actions.push("Key the last clear pose, visible fragments and first clean reveal by hand. Keep propagation inside uninterrupted portions.");
+            "manual_keys"
+        }
+        Subject::Rigid => {
+            actions.push("Draw sparse Béziers. Probe fixed features with track_points, dry-run track auto, correct silhouette changes separately.");
+            "rigid_splines"
+        }
+        Subject::Deforming => {
+            actions.push("Key extremes per moving part. Test bidirectional track flow between anchors and inspect reverse disagreement.");
+            "bracketed_flow"
+        }
+        Subject::Hair => {
+            actions.push("Keep a selector and continuous strand coverage. Use fuse with a core and holdouts. Check moving gaps with motion-aware qc.");
+            "soft_detail"
+        }
+        Subject::Glass => {
+            actions.push("Use the rim to define the aperture. Separate transmission, occupants and reflections. Verify fractional alpha over two backgrounds.");
+            "transmission"
+        }
+        Subject::Sky => {
+            actions.push("Follow roofs or terrain with splines on a clean skyline. For fine gaps, constrain a sky-white matte to that region. Check holes, reflections and clouds.");
+            "sky_selection"
+        }
+        Subject::Absent | Subject::Uncertain => unreachable!(),
+    };
+    if s.subject == Subject::Hair
+        || (s.subject == Subject::Sky && (s.difficulty != Difficulty::Easy || !s.risks.is_empty()))
+    {
+        if has("sam3") {
+            actions.push("Test a sam3 text selector and verify instance identity.");
+        } else if has("sam2") {
+            actions.push("Test a sam2 box selector against the requested part.");
+        } else {
+            actions.push("Use tracked selection shapes or import a matching selector.");
+        }
+        if !screen && has("vitmatte") {
+            actions.push("Generate a trimap with fuse, then test vitmatte for the unknown band.");
+        } else if !screen {
+            actions.push("Use an aligned soft raster for fine edges. Compare guided refinement to the unmodified coverage.");
+        }
+    }
+    for risk in &s.risks {
+        actions.push(match risk {
+            Risk::Blink => "Inspect both lids independently. Clip irises to the visible opening and preserve true closures during temporal QC.",
+            Risk::Occlusion => "Exclude the crossing and hold it out of each visible split. Reseed after occlusion.",
+            Risk::Blur => "Match shutter to plate smear. Do not integrate baked-in blur twice.",
+            Risk::FineGaps => "Inspect negative spaces at 1:1. Keep fine openings in the detail pass.",
+            Risk::LowContrast => "Find a better reference on the same surface or key manually from both sides.",
+            Risk::Perspective if !short && matches!(s.subject, Subject::Rigid | Subject::Glass) =>
+                "Dry-run track planar on a single textured plane and inspect the corners.",
+            Risk::Perspective => "Key changes of view at persistent landmarks. Check silhouette changes and self-occlusion.",
+            Risk::Spill => "Protect matching colors with a core. Evaluate despill separately from coverage.",
+            Risk::Reflections => "Exclude moving highlights from the solve and separate reflected coverage if requested.",
+        });
+    }
+    actions.push(match s.difficulty {
+        _ if short => "Verify the edge at full size and inspect transitions to adjacent intervals.",
+        Difficulty::Easy => "Verify in-betweens and endpoints.",
+        Difficulty::Medium => "Bracket the change and check the worst in-between before extending.",
+        Difficulty::Hard => {
+            "Test the hardest frame first. Inspect every affected edge at 1:1 over black and white."
+        }
+    });
+    json!({"method":method,"key":key,"actions":actions})
+}
+
+impl Run for Plan {
+    fn run(self) -> Result<Value> {
+        let p = store::load(&self.project)?;
+        let index = Index::load(&self.assessment)?;
+        ensure!(
+            index.revision == p.revision
+                && p.source.as_ref() == Some(&index.source)
+                && (p.first, p.last, [p.width, p.height]) == (index.first, index.last, index.size),
+            "assessment does not match this plate, range or revision. Run assess again"
+        );
+        self.labels.validate(&index)?;
+        let catalog = helpers::list();
+        let available = &catalog["available"];
+        let mut results = Vec::new();
+        // Keep the frame metadata bounded, including for long movie plates.
+        let mut cursors: Vec<_> = self
+            .labels
+            .targets
+            .iter()
+            .map(|(name, spans)| {
+                (
+                    name,
+                    spans.iter().peekable(),
+                    BTreeMap::<Difficulty, usize>::new(),
+                )
+            })
+            .collect();
+        let mut dismissed = self.labels.dismissed.clone();
+        let mut needs_review = 0;
+        for n in 1..=index.pages {
+            let page = index.read_page(&self.assessment, n)?;
+            for frame in page.frames {
+                let f = frame.frame;
+                if frame.signals.cut_candidate {
+                    ensure!(
+                        self.labels.cuts.contains(&f) || dismissed.remove(&f),
+                        "inspect frames {} and {f}, then include {f} in cuts or dismissed",
+                        f - 1
+                    );
+                }
+                for (name, spans, counts) in &mut cursors {
+                    let s = spans.peek().expect("validated coverage");
+                    *counts.entry(frame.difficulty).or_default() += 1;
+                    if f == s.last {
+                        let tools = route(s, available);
+                        if tools["method"] == "review" {
+                            needs_review += 1;
+                        }
+                        results.push(json!({"target":name,"visual":s,"pixel_difficulty":counts,
+                            "reset_at_cut":self.labels.cuts.contains(&s.first),"tools":tools}));
+                        counts.clear();
+                        spans.next();
+                    }
+                }
+            }
+        }
+        ensure!(
+            dismissed.is_empty(),
+            "dismissed contains non-candidates: {dismissed:?}"
+        );
+        let report = json!({"assessment":self.assessment,"revision":p.revision,"first":p.first,"last":p.last,
+            "targets":self.labels.targets.len(),"intervals":results,"needs_review":needs_review,
+            "cuts":self.labels.cuts,"dismissed":self.labels.dismissed,"helpers":available,
+            "next":"Resolve review intervals before solving. Test trackers and model readiness. Keep methods stable across continuous motion. Check every split with matte_check and qc."});
+        if let Some(path) = self.output {
+            ensure!(
+                path.extension().is_some_and(|ext| ext == "json"),
+                "plan output must end in .json"
+            );
+            let out = store::resolve(&path)?;
+            let mut tmp =
+                tempfile::NamedTempFile::new_in(out.parent().context("missing output parent")?)?;
+            serde_json::to_writer_pretty(&mut tmp, &report)?;
+            tmp.persist_noclobber(out)?;
+        }
+        Ok(report)
+    }
+}

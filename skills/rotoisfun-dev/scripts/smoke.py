@@ -90,17 +90,33 @@ def check(args, root):
                                        "clientInfo": {"name": "rotoisfun-smoke", "version": "1"}})
             rpc("notifications/initialized", {}, notify=True)
             tools = {t["name"] for t in rpc("tools/list", {})["tools"]}
-            require({"models", "assist", "matte_check", "render"} <= tools,
+            require({"models", "assess", "assess_page", "plan", "assist", "matte_check", "render"} <= tools,
                     "MCP server is missing required tools")
             require(set(call("models")["available"]) == set(available),
                     "CLI and MCP registrations differ")
+            scan = call("assess", project=project, output="review")
+            require(scan["frames_scanned"] == 1 and scan["backing_candidates"] == {"green": 1},
+                    "MCP missed the green backing")
+            page = rpc("tools/call", {"name": "assess_page",
+                        "arguments": {"assessment": "review", "page": 1}})
+            require(page["structuredContent"]["frames"][0]["frame"] == 1001 and
+                    any(block.get("mimeType") == "image/png" for block in page["content"]),
+                    "MCP assessment page did not include frame 1001 and its image")
+            labels = {"targets": {"square": [{"first": 1001, "last": 1001, "subject": "rigid",
+                       "screen": "green", "difficulty": "easy", "note": "Red square on solid green"}]}}
+            plan = call("plan", project=project, assessment="review", labels=labels, output="plan.json")
+            decision = plan["intervals"][0]["tools"]
+            keyer = "corridorkey2" if "corridorkey2" in available else "chroma"
+            require(decision["method"] == "manual_keys" and decision["key"]["helper"] == keyer,
+                    "Unexpected synthetic shot plan")
+            require(json.loads((root / "plan.json").read_text()) == plan, "Saved plan differs")
             result = call("assist", project=project, revision=shot["revision"],
                           helper="chroma", id="square", channel="square")
             stats = call("matte_check", project=project, channel="square")
             area = stats["channels"]["square"]["frames"][0]["spatial"]["area"]
             require(area == 256 * 256, f"Unexpected synthetic matte area: {area}")
             report = {"binary": command[0], "protocol": hello["protocolVersion"],
-                      "available": available, "chroma_pixels": area, "probe": None}
+                      "available": available, "planned_keyer": keyer, "chroma_pixels": area, "probe": None}
             if args.probe:
                 result = call("assist", project=project, revision=result["revision"],
                               helper=args.probe, options=args.options, id="probe", channel="probe")

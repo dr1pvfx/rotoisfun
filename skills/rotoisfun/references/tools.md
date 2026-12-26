@@ -2,13 +2,42 @@
 
 Use native MCP tools when present. Otherwise use the same subcommands through the local `rotoisfun` executable. MCP paths are relative to its configured root, CLI paths to the current directory. CLI success returns JSON, errors go to stderr with nonzero status. Run `rotoisfun schema edits` for all operations or `rotoisfun schema project` for the file format.
 
-## Inspect and edit
+## Assess and plan
 
 ```sh
 rotoisfun init shot.roto --source 'plate.####.exr' --first 1001 --last 1080 --fps 24 --brief "Visible bicycle. Separate wheels. Exclude fence."
 rotoisfun inspect shot.roto
+rotoisfun assess shot.roto --output review-v1
+rotoisfun assess-page review-v1 --page 1
 rotoisfun preview shot.roto --frame 1001 --view plate --max 1280 --output plate-1001.png
 ```
+
+MCP `assess` takes `{"project":"shot.roto","output":"review-v1"}`. Use a new directory inside the shot root. It contains source thumbnails. Check that `frames_scanned` matches the requested inclusive range, including handles. Open `assess_page` with `{"assessment":"review-v1","page":1}`, then follow `next_page` until null. The CLI returns the PNG path in `sheet`. Read each row left to right and check page boundaries. Repeat `assess` with an optional fixed `crop` in a fresh directory for a small detail. Retain the full-frame scan as context.
+
+**Read the signals.** The scanner samples native pixels on every frame. `change` is mean absolute RGB change from the previous frame on a 0–1 scale. Large change (at least 0.08), low contrast, dense fine detail and broad edges each add a reason. No reasons gives easy, one gives medium, two or more gives hard. Change at least 0.18 or a possible cut also gives hard. Contrast, detail, edge width and change use the crop. Backing and cuts use the full plate. A colorful uniform border can suggest a screen. A flash can look like a cut. A tiny blink can leave the entire frame score unchanged. Follow the [visual rubric](shot-planning.md) for each target.
+
+**Return visual labels.** In MCP pass the following object as `labels` in `plan` alongside `project` and `assessment`. In the CLI save just this object as `labels.json` and use `rotoisfun plan shot.roto --assessment review-v1 --labels labels.json`. This example assumes the wheel is briefly hidden behind the fence. Include every requested part in your own plan.
+
+```json
+{
+  "targets": {
+    "front wheel": [
+      {"first":1001,"last":1032,"subject":"rigid","screen":"none","difficulty":"easy","note":"Distinct tire against pale road."},
+      {"first":1033,"last":1034,"subject":"absent","screen":"none","difficulty":"easy","note":"Fence completely hides wheel."},
+      {"first":1035,"last":1080,"subject":"rigid","screen":"none","difficulty":"hard","risks":["blur","fine_gaps"],"note":"Wheel returns with blurred spokes."}
+    ]
+  },
+  "cuts":[],
+  "dismissed":[]
+}
+```
+
+- Each target needs ordered inclusive intervals from first through last. Subjects are `rigid`, `deforming`, `hair`, `glass`, `sky`, `absent` or `uncertain`. Screens are `none`, `green`, `blue` or `uncertain`. Optional risks are `blink`, `occlusion`, `blur`, `fine_gaps`, `low_contrast`, `perspective`, `spill` and `reflections`.
+- Include each new shot's first frame in `cuts`. Begin a new interval there for every target. Record false cut candidates in `dismissed` after inspecting both sides. Check all pages, since the summary lists only the first 32 candidates.
+- Compare `visual` and `pixel_difficulty` in the response. Review any discrepancy against the actual edge. Resolve `needs_review` before solving. Read `tools.actions` and `tools.key` for the proposed strategy and backing helper. Check the helper's runtime, input encoding and authorization before use. Planning runs no models.
+- Save the decisions with `output` (CLI `--output review-v1/plan.json`) pointing at a new JSON file in an existing folder. Keep the labels with the work. Complete planning before changing the project revision. Rescan if media changes in place, even if paths and revision stay the same.
+
+## Inspect and edit
 
 Open the preview. For a movie, supply its path and desired first frame. Its decoded frame zero maps to that number. The tool reads dimensions and rate. Explicit last frames avoid silent truncation at gaps in numbered sequences. The .roto canvas is top-left, positive y down. Key times are integer frame numbers. Cubic points have absolute `p` and relative `i` and `o` offsets. Use zero offsets for corners. A shape holds outside its keyed span, limited by its optional inclusive lifetime.
 

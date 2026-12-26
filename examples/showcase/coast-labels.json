@@ -1,0 +1,28 @@
+{
+  "targets": {
+    "paint": [
+      {
+        "first": 1001, "last": 1049,
+        "subject": "rigid", "screen": "none", "difficulty": "easy",
+        "note": "The number and door seams move together in profile. Hold the window and both wheel openings out of the paint. Leave the road shadow out."
+      }
+    ],
+    "glass": [
+      {
+        "first": 1001, "last": 1049,
+        "subject": "rigid", "screen": "none", "difficulty": "easy",
+        "note": "The illustration treats the window as one flat graphic. Use the same hard aperture for the glass split and the paint cutout."
+      }
+    ],
+    "wheels": [
+      {
+        "first": 1001, "last": 1049,
+        "subject": "rigid", "screen": "none", "difficulty": "medium",
+        "risks": ["low_contrast"],
+        "note": "Track centers with the car and draw the two outer tires separately. Spokes rotate inside. The black tire bottoms almost merge with the shadow, so check the radius against the hubs."
+      }
+    ]
+  },
+  "cuts": [],
+  "dismissed": []
+}
