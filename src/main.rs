@@ -5,9 +5,11 @@ mod edit;
 mod evidence;
 mod fusion;
 mod gmask;
+mod grade;
 mod guided;
 mod helpers;
 mod hosts;
+mod lettering;
 mod matte_alignment;
 mod matte_check;
 mod matte_metrics;
@@ -41,6 +43,8 @@ use std::{
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
+    #[command(flatten)]
+    grading: grade::Options,
     /// Register a trusted executable as NAME=PATH. Repeat for multiple helpers.
     #[arg(long = "register", global = true)]
     helpers: Vec<String>,
@@ -64,6 +68,17 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Prepare raster grading masks, optionally with source or OCIO-converted picture.
+    GradePrep(Box<grade::Grade>),
+    /// Inspect named grading mattes in one EXR as a labeled PNG.
+    GradePreview {
+        #[command(flatten)]
+        request: grade::Preview,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Read the live Resolve conform or attach verified external mattes.
+    Resolve(grade::Resolve),
     /// Inspect color spaces or prepare a color-managed still or sequence.
     Ocio(Box<ocio::Ocio>),
     /// Create a new .roto shot.
@@ -161,7 +176,7 @@ enum Action {
     Qc(Qc),
     /// Check topology, edge quality, temporal stability and optional reference agreement.
     MatteCheck(matte_check::Check),
-    /// Print JSON Schema for .roto projects, edit arrays or a refinement recipe.
+    /// Print JSON Schema for project, edits, solve, grading or recipe.
     Schema {
         #[arg(default_value = "project")]
         kind: String,
@@ -179,6 +194,7 @@ enum Action {
     },
 }
 fn execute(cli: Cli) -> Result<Option<Value>> {
+    grade::register(cli.grading)?;
     ocio::register(cli.ocio_python, cli.ocio_config)?;
     helpers::register(cli.helpers, cli.backends)?;
     surface::register(cli.surface_solvers)?;
@@ -189,6 +205,18 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             .build_global()?;
     }
     let v = match cli.command {
+        Action::GradePrep(p) => p.run()?,
+        Action::GradePreview { request, output } => {
+            ensure!(
+                output.extension().is_some_and(|s| s == "png"),
+                "use a new .png output"
+            );
+            let (mut meta, png) = request.image()?;
+            fs::File::create_new(&output)?.write_all(&png)?;
+            meta["output"] = json!(output);
+            meta
+        }
+        Action::Resolve(p) => p.run()?,
         Action::Ocio(p) => p.run()?,
         Action::Init(p) => p.run()?,
         Action::Inspect(p) => p.run()?,
@@ -301,7 +329,8 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
             "recipe" => json!(schemars::schema_for!(refine::Recipe)),
             "solve" => json!(schemars::schema_for!(refine::Settings)),
-            _ => anyhow::bail!("choose project, edits, solve or recipe"),
+            "grading" => json!(schemars::schema_for!(grade::Grade)),
+            _ => anyhow::bail!("choose project, edits, solve, grading or recipe"),
         },
         Action::Serve { project, port } => {
             viewer::serve(&project, port)?;

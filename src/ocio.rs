@@ -37,6 +37,12 @@ pub fn register(python: Option<PathBuf>, config: Option<PathBuf>) -> Result<()> 
     Ok(())
 }
 
+pub(crate) fn python() -> &'static std::path::Path {
+    &RUNTIME.get().expect("registered OCIO runtime").python
+}
+pub(crate) fn show() -> Option<&'static std::path::Path> {
+    RUNTIME.get()?.config.as_deref()
+}
 fn first() -> i32 {
     1001
 }

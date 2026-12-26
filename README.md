@@ -11,6 +11,9 @@ to inspect a trimap and test native refinement, ViTMatte or MEMatte.
 For whole-person hair, offer SAM 2.1, ViTMatte and recurrent RVM together.
 For EXR or ACES, set up OpenImageIO and OpenColorIO, inspect the config
 and check a managed proxy against my show view. Keep alpha linear.
+For Resolve grade prep, read guide grading, set up my local models,
+test the offline EXR workflow, and configure local scripting if requested.
+I want to choose external matte layers myself. Leave grades untouched.
 Test a planned solve, coverage anchors, motion evidence, a comparison GIF
 and verified PNG and EXR outputs.
 Offer GNM or MediaPipe if I need a face solve.
@@ -39,6 +42,7 @@ or inference. Tell me what passed and what still needs setup.
   <a href="#staged-refinement">Refinement</a> &nbsp;·&nbsp;
   <a href="#combining-model-outputs">Fusion</a> &nbsp;·&nbsp;
   <a href="#face-projection-and-relighting">Face 3D</a> &nbsp;·&nbsp;
+  <a href="#resolve-grading-prep">Resolve grading prep</a> &nbsp;·&nbsp;
   <a href="#matte-qc">Matte QC</a> &nbsp;·&nbsp;
   <a href="#helpers-and-model-downloads">Models</a> &nbsp;·&nbsp;
   <a href="#deliver">Nuke &amp; Flame</a>
@@ -266,6 +270,51 @@ rotoisfun surface shot.roto --mesh head.json --reference 1035 \
 
 For the daylight example we ran Google's small GLR landmark model, PnP initialization and temporal fitting with 120 steps per stage. The median of frame-level landmark errors was **1.42 px**. The [surface guide](docs/surface.md) explains the camera estimate, channel conventions, UV cleanup and validation. The projection is relative to the head. It cannot recover an independent world camera track.
 
+## Resolve grading prep
+
+> $rotoisfun Grade prep the current Resolve cut. Masks only, 16-bit. Link each multichannel EXR back to its clip. I’ll choose the layers on the Color page. Keep my grades and nodes untouched.
+
+The agent reads the active conform, prepares one raster sequence per cut, checks the exported pixels and attaches the EXR as an **external clip matte**. You pick the isolation when you need it. On the Color page right-click a correction and choose **Add Matte → the EXR**. Double-click **EXT MATTE**, then right-click **Select Matte** to choose a layer.
+
+| What you want to adjust | Named layers |
+| --- | --- |
+| Subject and surroundings | `person`, `background`, `hair`, `clothing`, `accessories` |
+| Skin and face | `skin`, `face`, `face_skin`, `body_skin` |
+| Eyes and expression | `eyes`, `irises`, `eye_whites`, `brows`, `lips`, `mouth` |
+| Specific objects or individual actors | Add existing selections from EXR or grayscale sequences with your own names |
+
+The default **beauty** preset uses a local segmenter, facial landmarks and optional recurrent video matting. The layers can overlap and include multiple people. They store linear coverage, without Cryptomatte IDs. No splines are needed. For a picture master, pass decoded RGBA through with `--mode source` or convert RGB with `--mode convert --input-space "ARRI LogC4" --target-space ACEScg`. Choose half or float with `--bits 16` or `--bits 32`.
+
+After [local setup](docs/grade-beauty.md), set `ROTOISFUN_GRADE_PYTHON` and `ROTOISFUN_GRADE_MODELS` to the interpreter and model directory. Enable [local Resolve scripting](docs/resolve.md). Use a new directory for each version.
+
+```sh
+rotoisfun resolve inventory --output edit-v1.json
+rotoisfun grade-prep --conform edit-v1.json --dry-run
+rotoisfun grade-prep --conform edit-v1.json --output grade-v1
+rotoisfun resolve link --delivery grade-v1/delivery.json
+```
+
+The last command checks the proposed links. Add `--apply` to register them. Trimmed or shared clips may require `--accept-manual-alignment` and a sync check. The bridge verifies registration by reading the matte list back. It leaves project saving to you. Automated tests use a simulated Resolve project. Live node selection and alignment still need verification on your installed version.
+
+<details>
+<summary><b>Already have the EXRs? Link them without rendering again.</b></summary>
+
+For a grading delivery from the same timeline, go straight to `rotoisfun resolve link --delivery grade-v1/delivery.json`. For other existing sequences, save a fresh `resolve inventory` in the folder containing the mattes. Keep the matching shots and preserve their identities and ranges. On each shot add a `mattes` array like this one.
+
+```json
+{
+  "mattes": [
+    {"name":"master","pattern":"car/matte.####.exr","first":1001,"last":1048}
+  ]
+}
+```
+
+The example is a field inside the shot. Use relative patterns with a single frame token before the extension. The EXRs need an alpha channel, matching display dimensions and exactly the cut or full-source frame numbers. Preflight the updated inventory with `resolve link --delivery`. If numbering or formats differ, use [custom masks](docs/grading.md#supply-existing-mattes) to align and package the supplied layers.
+
+</details>
+
+[Grading workflow and MCP calls](docs/grading.md) · [Models, limits and portrait tests](docs/grade-beauty.md) · [Linking and timing](docs/resolve.md)
+
 ## Quick start
 
 Build from source with stable Rust. The included pendulum project works offline with no footage or model downloads. Install FFmpeg and ffprobe on your PATH for video and DPX.
@@ -306,6 +355,8 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Automate a planned target | `solve` runs a material-specific recipe. Use `submit_solve` and `solve_status` for background work. See `guide solve` and `schema solve`. |
 | Compare versions | [`evidence`](docs/evidence.md) measures matched samples and checks four neighbors. [`review_gif`](docs/review-gif.md) exports moving crops and marked QC windows. |
 | Combine models | `fuse` writes a new matte, disagreement maps and a trimap. Use `guide fusion` to choose controls. |
+| Prepare grading masks | `grade_prep` checks a conform. `submit_grade_prep` renders in the background. `grade_preview` shows named planes read from the EXR. |
+| Attach mattes to Resolve clips | `resolve` reads an inventory, checks a delivery or registers external mattes when `apply:true`. Start MCP with `--enable-resolve` for live access. |
 | Project a cleanup | `surface` accepts a saved mesh or a registered solver. Use `guide surface` to interpret the camera and data passes. |
 | Check the result | Start with `matte_check` and `{"all":true,"compact":true}`. Use `preview` on a full-resolution crop and `qc` to expand temporal warnings. |
 
@@ -487,6 +538,7 @@ rotoisfun --backends "$profiles" mcp --root /absolute/path/to/shots
 
 | Destination | What you get |
 | --- | --- |
+| [DaVinci Resolve](docs/grading.md) | Clip-linked multilayer EXR, optional RGB mask packs, channel map and per-frame QC. |
 | [Nuke](docs/hosts.md#nuke) | A native `.nk` graph with editable Roto curves, per-channel outputs and Read nodes for baked rasters. |
 | [Flame GMask Tracer](docs/hosts.md#flame-gmask-tracer) | An ASCII `.mask` setup with named, animated splines and Bézier handles. Use **Load Node** on a GMask Tracer. |
 | [Flame Batch](docs/hosts.md#autodesk-flame-batch) | A Python builder with one Tracer setup per vector channel and combined and split EXRs. Run it inside Flame to save a native `.batch`. |
@@ -521,5 +573,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
+
+Run [the offline grading smoke test](skills/rotoisfun-dev/scripts/smoke_grading.py) with the grading interpreter and `--bin target/release/rotoisfun`. It checks real EXR output over MCP without opening Resolve.
 
 Python helper tests use NumPy and Pillow. FFmpeg enables movie tests. The [optional browser test](docs/workspace.md#optional-browser-test) exercises live interaction and concurrent editing. For an end-to-end speed measurement, render the sample at full resolution and read the reported frame count, seconds and throughput. Compare like formats and sample counts on the same machine.

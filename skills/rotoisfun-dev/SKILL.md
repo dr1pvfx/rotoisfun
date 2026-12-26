@@ -1,6 +1,6 @@
 ---
 name: rotoisfun-dev
-description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
+description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, Resolve clip matte linking, grading EXRs, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
 ---
 
 # Develop rotoisfun
@@ -27,10 +27,25 @@ For managed sequences read `guide color` or `docs/color.md`. Install OpenImageIO
 4. Use the user's preferred backend. If the choice is unknown, complete the offline build first and offer the relevant options. Ask only for missing decisions such as a workflow, provider or permitted shot directory. Keep credentials in the user's secret store. Never ask for tokens in chat.
 5. Follow [client setup](references/client.md) to connect the requested agent and verify discovery from that client. For a CLI-only install, use the exact tested executable. If a separate PATH install is wanted, `cargo install --locked --path .` builds an independent copy. Check existing installations first and verify the resulting path with the same smoke test.
 
+## Set up grading prep
+
+For Resolve or a grading brief, start with `guide grading`, `guide grade-beauty` and `guide resolve`. Install the grading Python dependencies together. Select trusted models with `--grade-models` and the interpreter with `--grade-python`. Check real model loading with `test_grade_beauty.py`. Use `custom` without models for existing raster mattes. Configure `--resolve-python` separately for the installed Resolve scripting SDK. Scope `--grade-media` to needed read-only source roots. Only enable live project access with `--enable-resolve` for a requested Resolve workflow. The CLI uses the live bridge directly for `resolve` and `grade-prep --current`.
+
+Rebuild after editing the embedded helpers and host bridge. From the checkout, set `PY` to the grading environment's Python and `ROTOISFUN_GRADE_MODELS` to the approved model folder.
+
+```sh
+"$PY" -B skills/rotoisfun-dev/scripts/smoke_grading.py --bin target/release/rotoisfun
+"$PY" -B -m unittest discover -s tests -p 'test_grade*.py' -v
+"$PY" -B tests/test_resolve_grade.py -v
+```
+
+The smoke test checks MCP discovery, EXR readback, linear coverage, OCIO RGB, trimming, job polling, preview, root restrictions and disabled host access. The host fixtures simulate Resolve. In a disposable live project, validate an offset trim first, apply the requested link, verify registration and repeat preflight to check idempotence. Inspect a real layer and key offset manually before claiming live compatibility. Never use a client project for an unsolicited test.
+
 ## Choose the smallest change
 
 | Request | Start here |
 | --- | --- |
+| Grading conform, matte preview and Resolve registration | `src/grade.rs`, `src/grade/preview.rs`, `helpers/grade_prep.py`, `helpers/grade_beauty.py`, `helpers/grade_exr.py`, `hosts/resolve_grade.py`, `docs/grading.md` |
 | Local model, ComfyUI, cloud API, custom executable or provider transport | [Inference setup and extension](references/inference.md) |
 | Connect a selector or trimap model to a multi-pass job | [Inference roles](references/inference.md#connect-a-refinement-stage), `docs/refinement.md`, `docs/mematte.md` and `docs/vitmatte.md` |
 | Set up whole-person hair | Register SAM 2.1, ViTMatte and RVM together. Use `docs/sam.md`, `docs/vitmatte.md`, `docs/rvm.md` and `guide solve`. Test a hard interval before submitting the full job. |
