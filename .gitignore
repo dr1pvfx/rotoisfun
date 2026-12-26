@@ -1,0 +1,16 @@
+/target/
+.DS_Store
+*.roto.lock
+__pycache__/
+.venv/
+*.pyc
+*.pt
+*.pth
+*.onnx
+*.safetensors
+.rotoisfun/
+/demo.roto
+/demo-exr/
+/delivery/
+node_modules/
+.env

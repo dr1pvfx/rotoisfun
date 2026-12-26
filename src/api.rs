@@ -1,0 +1,467 @@
+//! Typed calls shared by the CLI and the stdio MCP service.
+use crate::{
+    edit::{self, Edit},
+    helpers, hosts, media,
+    model::Project,
+    render,
+    store::{self, load, resolve, save, summary},
+    trace, track,
+};
+use anyhow::{Context, Result, bail, ensure};
+use clap::Args;
+use rayon::prelude::*;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf, time::Instant};
+
+pub trait Run {
+    fn run(self) -> Result<Value>;
+}
+fn first_frame() -> i32 {
+    1
+}
+fn one() -> u32 {
+    1
+}
+fn half() -> f64 {
+    0.5
+}
+fn threshold() -> f32 {
+    0.5
+}
+fn point_count() -> usize {
+    48
+}
+fn radius() -> u32 {
+    32
+}
+fn alpha() -> String {
+    "alpha".into()
+}
+fn overlay() -> String {
+    "overlay".into()
+}
+fn max_size() -> u32 {
+    1280
+}
+fn png() -> String {
+    "png".into()
+}
+
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Init {
+    pub project: PathBuf,
+    /// Local movie, still, or sequence pattern (#### or %04d).
+    #[arg(long)]
+    pub source: Option<String>,
+    #[arg(long)]
+    width: Option<u32>,
+    #[arg(long)]
+    height: Option<u32>,
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "first_frame")]
+    first: i32,
+    #[arg(long)]
+    last: Option<i32>,
+    #[arg(long)]
+    fps: Option<f64>,
+    #[arg(long, default_value = "")]
+    #[serde(default)]
+    brief: String,
+}
+impl Run for Init {
+    fn run(self) -> Result<Value> {
+        let mut p = media::create(
+            self.source,
+            (self.width, self.height),
+            self.first,
+            self.last,
+            self.fps,
+            self.brief,
+        )?;
+        save(&self.project, &mut p, true)?;
+        Ok(summary(&p))
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Inspect {
+    project: PathBuf,
+    /// Include all control points and keys. Omit for a compact inventory.
+    #[arg(long)]
+    #[serde(default)]
+    full: bool,
+    /// Return a single shape, optionally sampled at a frame.
+    #[arg(long)]
+    id: Option<String>,
+    #[arg(long)]
+    frame: Option<f64>,
+}
+impl Run for Inspect {
+    fn run(self) -> Result<Value> {
+        let p = load(&self.project)?;
+        if let Some(id) = self.id {
+            let s = p
+                .shapes
+                .iter()
+                .find(|s| s.id == id)
+                .context("shape not found")?;
+            return Ok(if let Some(f) = self.frame {
+                json!({"revision":p.revision,"id":id,"frame":f,"key":s.at(f)})
+            } else {
+                json!({"revision":p.revision,"shape":s})
+            });
+        }
+        Ok(if self.full { json!(p) } else { summary(&p) })
+    }
+}
+fn check(p: &Project, revision: u64) -> Result<()> {
+    ensure!(
+        p.revision == revision,
+        "revision conflict: expected {revision}, found {}. Inspect and rebase",
+        p.revision
+    );
+    Ok(())
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Apply {
+    pub project: PathBuf,
+    pub revision: u64,
+    pub edits: Vec<Edit>,
+}
+impl Run for Apply {
+    fn run(self) -> Result<Value> {
+        let mut p = load(&self.project)?;
+        check(&p, self.revision)?;
+        edit::apply(&mut p, self.edits)?;
+        save(&self.project, &mut p, false)?;
+        Ok(summary(&p))
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[group(id = "ImageSettings")]
+pub struct Preview {
+    project: PathBuf,
+    #[arg(long)]
+    frame: i32,
+    /// plate, overlay, alpha, black or white.
+    #[arg(long, default_value = "overlay")]
+    #[serde(default = "overlay")]
+    view: String,
+    #[arg(long, default_value = "alpha")]
+    #[serde(default = "alpha")]
+    channel: String,
+    /// Longest edge in pixels. Zero for full size.
+    #[arg(long, default_value_t = 1280)]
+    #[serde(default = "max_size")]
+    max: u32,
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one")]
+    samples: u32,
+    #[arg(long, default_value_t = 0.5)]
+    #[serde(default = "half")]
+    shutter: f64,
+}
+impl Preview {
+    pub fn image(self) -> Result<(Value, Vec<u8>)> {
+        let p = load(&self.project)?;
+        media::preview(
+            &p,
+            self.frame,
+            &self.view,
+            &self.channel,
+            self.max,
+            self.samples,
+            self.shutter,
+        )
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Trace {
+    project: PathBuf,
+    #[arg(long)]
+    revision: u64,
+    /// ID of a raster already attached via apply or assist.
+    #[arg(long)]
+    pub raster: String,
+    /// New, unique shape name.
+    #[arg(long)]
+    pub id: String,
+    #[arg(long)]
+    pub channel: Option<String>,
+    #[arg(long)]
+    pub first: Option<i32>,
+    #[arg(long)]
+    pub last: Option<i32>,
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one")]
+    pub step: u32,
+    #[arg(long, default_value_t = 48)]
+    #[serde(default = "point_count")]
+    pub points: usize,
+    #[arg(long, default_value_t = 0.5)]
+    #[serde(default = "threshold")]
+    pub threshold: f32,
+    /// Disable the original soft matte after tracing.
+    #[arg(long)]
+    #[serde(default)]
+    pub mute_raster: bool,
+}
+impl Run for Trace {
+    fn run(self) -> Result<Value> {
+        let mut p = load(&self.project)?;
+        check(&p, self.revision)?;
+        let mut v = trace::trace(&mut p, &self)?;
+        save(&self.project, &mut p, false)?;
+        v["revision"] = json!(p.revision);
+        Ok(v)
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Track {
+    project: PathBuf,
+    #[arg(long)]
+    revision: u64,
+    #[arg(long)]
+    id: String,
+    #[arg(long)]
+    from: i32,
+    #[arg(long)]
+    to: i32,
+    /// Maximum translation per axis per frame, 1..256 pixels.
+    #[arg(long, default_value_t = 32)]
+    #[serde(default = "radius")]
+    search: u32,
+}
+impl Run for Track {
+    fn run(self) -> Result<Value> {
+        let mut p = load(&self.project)?;
+        check(&p, self.revision)?;
+        let mut v = track::track(&mut p, &self.id, self.from, self.to, self.search)?;
+        if v["written"].as_u64().unwrap_or(0) > 0 {
+            save(&self.project, &mut p, false)?
+        }
+        v["revision"] = json!(p.revision);
+        Ok(v)
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Render {
+    project: PathBuf,
+    /// New directory for matte.NNNN.png or matte.NNNN.exr.
+    #[arg(long)]
+    output: PathBuf,
+    /// png (16-bit RGBA) or exr (half RGBA plus named *.A planes).
+    #[arg(long, default_value = "png")]
+    #[serde(default = "png")]
+    format: String,
+    /// Select a single channel, otherwise PNG is union and EXR includes all.
+    #[arg(long)]
+    channel: Option<String>,
+    #[arg(long)]
+    first: Option<i32>,
+    #[arg(long)]
+    last: Option<i32>,
+    /// Centered temporal samples, 1 disables motion blur.
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one")]
+    samples: u32,
+    /// Exposure length in frames, 0.5 for a 180 degree shutter.
+    #[arg(long, default_value_t = 0.5)]
+    #[serde(default = "half")]
+    shutter: f64,
+}
+impl Run for Render {
+    fn run(self) -> Result<Value> {
+        let p = load(&self.project)?;
+        let first = self.first.unwrap_or(p.first);
+        let last = self.last.unwrap_or(p.last);
+        p.range(first, last)?;
+        ensure!(
+            matches!(self.format.as_str(), "png" | "exr"),
+            "choose png or exr"
+        );
+        let out = resolve(&self.output)?;
+        ensure!(!out.exists(), "choose a new output directory");
+        let parent = out.parent().context("missing parent")?;
+        fs::create_dir_all(parent)?;
+        let temp = tempfile::Builder::new()
+            .prefix(".roto-render-")
+            .tempdir_in(parent)?;
+        let start = Instant::now();
+        // Keep the frame fan-out bounded even on very wide machines.
+        let bytes = p.width as usize * p.height as usize * (32 + 12 * p.channels().len());
+        let batch = (1024 * 1024 * 1024 / bytes).clamp(1, rayon::current_num_threads().min(8));
+        for start in (first..=last).step_by(batch) {
+            (start..=(start + batch as i32 - 1).min(last))
+                .into_par_iter()
+                .try_for_each(|f| -> Result<()> {
+                    let frame = render::render(&p, f as f64, self.samples, self.shutter)?;
+                    let dest = temp.path().join(format!("matte.{f:04}.{}", self.format));
+                    match (self.format.as_str(), &self.channel) {
+                        ("exr", None) => frame.exr(&dest),
+                        ("exr", Some(c)) => frame.exr_channel(&dest, c),
+                        _ => frame.png(&dest, self.channel.as_deref().unwrap_or("alpha")),
+                    }
+                })?;
+        }
+        ensure!(!out.exists(), "output appeared during render");
+        fs::rename(temp.path(), &out)?;
+        let elapsed = start.elapsed().as_secs_f64();
+        Ok(
+            json!({"revision":p.revision,"output":out,"first":first,"last":last,"frames":last-first+1,"seconds":elapsed,"frames_per_second":(last-first+1) as f64/elapsed}),
+        )
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Export {
+    project: PathBuf,
+    /// New .nk (Nuke) or .py (Flame Batch builder) file.
+    #[arg(long)]
+    output: PathBuf,
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one")]
+    samples: u32,
+    #[arg(long, default_value_t = 0.5)]
+    #[serde(default = "half")]
+    shutter: f64,
+}
+impl Run for Export {
+    fn run(self) -> Result<Value> {
+        let p = load(&self.project)?;
+        let out = resolve(&self.output)?;
+        ensure!(!out.exists(), "choose a new output path");
+        fs::create_dir_all(out.parent().context("missing parent")?)?;
+        match out.extension().and_then(|s| s.to_str()) {
+            Some("nk") => {
+                ensure!(
+                    self.samples == 1,
+                    "configure Nuke motion blur inside the host"
+                );
+                hosts::nuke(&p, &out)?
+            }
+            Some("py") => hosts::flame(&p, &out, self.samples, self.shutter)?,
+            _ => bail!("output must end in .nk or .py"),
+        }
+        Ok(json!({"revision":p.revision,"output":out}))
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Qc {
+    project: PathBuf,
+    #[arg(long)]
+    first: Option<i32>,
+    #[arg(long)]
+    last: Option<i32>,
+    #[arg(long, default_value = "alpha")]
+    #[serde(default = "alpha")]
+    channel: String,
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one")]
+    samples: u32,
+    #[arg(long, default_value_t = 0.5)]
+    #[serde(default = "half")]
+    shutter: f64,
+}
+impl Run for Qc {
+    fn run(self) -> Result<Value> {
+        let p = load(&self.project)?;
+        let first = self.first.unwrap_or(p.first);
+        let last = self.last.unwrap_or(p.last);
+        p.range(first, last)?;
+        let mut issues = vec![];
+        let mut prev = None;
+        let mut min = f64::INFINITY;
+        let mut max = 0f64;
+        let mut total = 0;
+        for f in first..=last {
+            if p.source.is_some() {
+                media::plate(&p, f)?;
+            }
+            let r = render::render(&p, f as f64, self.samples, self.shutter)?;
+            let a = r.plane(&self.channel)?;
+            let area = a.iter().map(|&v| v as f64).sum::<f64>();
+            min = min.min(area);
+            max = max.max(area);
+            let issue = if area == 0. {
+                Some("empty")
+            } else if area == a.len() as f64 {
+                Some("full")
+            } else if prev.is_some_and(|v: f64| v > 0. && (area - v).abs() > 0.25 * v) {
+                Some("area change >25%")
+            } else {
+                None
+            };
+            if let Some(reason) = issue {
+                total += 1;
+                if issues.len() < 100 {
+                    issues.push(json!({"frame":f,"reason":reason,"coverage_pixels":area}))
+                }
+            }
+            prev = Some(area);
+        }
+        Ok(
+            json!({"revision":p.revision,"first":first,"last":last,"range_pixels":[min,max],"flag_count":total,"first_flags":issues}),
+        )
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[group(id = "HelperSettings")]
+pub struct Assist {
+    pub project: PathBuf,
+    #[arg(long)]
+    revision: u64,
+    /// Registered helper name, e.g. sam3 or corridorkey2.
+    #[arg(long)]
+    pub helper: String,
+    #[arg(long)]
+    pub id: String,
+    #[arg(long, default_value = "main")]
+    #[serde(default = "main_channel")]
+    pub channel: String,
+    /// JSON object, e.g. {"text":"red bicycle"} or {"box":[10,20,80,150]}.
+    #[arg(skip)]
+    #[serde(default)]
+    pub options: Value,
+}
+fn main_channel() -> String {
+    "main".into()
+}
+impl Run for Assist {
+    fn run(self) -> Result<Value> {
+        let mut p = store::load(&self.project)?;
+        check(&p, self.revision)?;
+        let dir = helpers::assist(&mut p, &self)?;
+        save(&self.project, &mut p, false)?;
+        let _ = dir.keep();
+        Ok(summary(&p))
+    }
+}
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Guide {
+    /// workflow, practice or tools
+    section: Option<String>,
+}
+impl Run for Guide {
+    fn run(self) -> Result<Value> {
+        let section = self.section.as_deref().unwrap_or("workflow");
+        let text = match section {
+            "workflow" => include_str!("../skills/rotoisfun/SKILL.md"),
+            "practice" => include_str!("../skills/rotoisfun/references/roto-practice.md"),
+            "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
+            _ => bail!("choose workflow, practice or tools"),
+        };
+        Ok(json!({"section":section,"markdown":text}))
+    }
+}

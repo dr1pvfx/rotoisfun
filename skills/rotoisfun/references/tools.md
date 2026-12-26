@@ -1,0 +1,59 @@
+# Tool recipes
+
+Use native MCP tools when present. Otherwise use the same subcommands through the local `rotoisfun` executable. MCP paths are relative to its configured root, CLI paths to the current directory. CLI success returns JSON, errors go to stderr with nonzero status. Run `rotoisfun schema edits` for all operations or `rotoisfun schema project` for the file format.
+
+## Inspect and edit
+
+```sh
+rotoisfun init shot.roto --source 'plate.####.exr' --first 1001 --last 1080 --fps 24 --brief "Visible bicycle. Separate wheels. Exclude fence."
+rotoisfun inspect shot.roto
+rotoisfun preview shot.roto --frame 1001 --view plate --max 1280 --output plate-1001.png
+```
+
+Open the preview. For a movie, supply its path and desired first frame. Its decoded frame zero maps to that number. The tool reads dimensions and rate. Explicit last frames avoid silent truncation at gaps in numbered sequences. The .roto canvas is top-left, positive y down. Key times are integer frame numbers. Cubic points have absolute `p` and relative `i` and `o` offsets. Use zero offsets for corners. A shape holds outside its keyed span, limited by its optional inclusive lifetime.
+
+A compact example of MCP `apply` arguments follows. Replace sample coordinates with observations from the plate. For CLI pass just the edits array via stdin, `--file` or `--json`, with the project and revision as separate arguments. For example, run `rotoisfun apply shot.roto --revision 0 --file edits.json`.
+
+```json
+{
+  "project":"shot.roto","revision":0,
+  "edits":[
+    {"op":"put","shape":{"id":"front tire","channel":"wheel","keys":{"1001":{"feather":1,"points":[
+      {"p":[150,100],"i":[-28,0],"o":[28,0]},
+      {"p":[200,150],"i":[0,-28],"o":[0,28]},
+      {"p":[150,200],"i":[28,0],"o":[-28,0]},
+      {"p":[100,150],"i":[0,28],"o":[0,-28]}
+    ]}}}},
+    {"op":"transform","id":"front tire","frame":1011,"translate":[60,-3]},
+    {"op":"polygon","id":"fence","channel":"wheel","frame":1001,"points":[[165,20],[172,20],[172,250],[165,250]]},
+    {"op":"layer","id":"fence","mode":"subtract"}
+  ]
+}
+```
+
+`put` replaces a whole shape. Use `key`, `point` or `style` for smaller corrections. `transform` without a frame transforms every key. `split` inserts an anchor after a zero-based point index across all keys. For a textured translating part try `track` with `from`, `to`, `search`, shape `id`, `revision` and `project`. Inspect `stopped`, `low_confidence` and the reached frame. Manual keys re-anchor the track. Later retries treat prior generated keys as anchors too.
+
+## Use soft coverage
+
+Check `models` for registered executables. With matching local weights, call `assist` with helper `sam3` and options `{"text":"bicycle"}`, `sam2` and `{"box":[100,200,500,700]}`, or `corridorkey2` and `{}`. Supply an id, channel, project and revision. The built-in `chroma` accepts `{"screen":"blue"}` or `{"screen":"green"}`. Keep the generated .rotoisfun media directory.
+
+For an exported matte from Sammie-Roto or another tool, use this edit with matching dimensions and numbering. Use component `luma` for grayscale, `alpha` for RGBA. Raster layers are below all vector operations. To extract an editable outline, call `trace` with a new id. Set `mute_raster` when evaluating only the new vector. Split off empty frames, holes and disjoint parts manually.
+
+```json
+[{"op":"raster","raster":{"id":"rough","channel":"hero","source":"masks/alpha.####.png","component":"luma","first":1001,"last":1080}}]
+```
+
+For a rough full-shot raster, try the built-in `guided` helper with `{"raster":"rough","radius":5,"epsilon":0.001}` and the same output channel. It fits coverage to local plate luminance and disables the original layer. Check for background texture leaking into the edge, especially on similarly bright surfaces. Disable the new result and re-enable the original if worse. Compare the [guided filtering paper](https://pubmed.ncbi.nlm.nih.gov/23599054/).
+
+## Handoff
+
+```sh
+rotoisfun inspect shot.roto --id 'front tire' --frame 1006
+rotoisfun preview shot.roto --frame 1006 --view overlay --max 0 --samples 8 --output check-1006.png
+rotoisfun qc shot.roto --channel wheel --samples 8 --shutter 0.5
+rotoisfun render shot.roto --output delivery/v01 --format exr --samples 8 --shutter 0.5
+rotoisfun export shot.roto --output delivery/shot.nk
+rotoisfun export shot.roto --output delivery/shot.py --samples 8 --shutter 0.5
+```
+
+For crisp graphics with no observed motion blur use `--samples 1 --shutter 0`. PNG is straight white RGBA16. EXR is premultiplied white RGBA half with `<channel>.A` split planes unless a single channel was selected. `alpha` is the union. Nuke receives editable curves plus reads for enabled rasters, with approximate feather. Flame receives a Python Batch builder and baked matte clips. Running the builder inside Flame creates a new group and saves a native .batch. Report this as pending until performed and checked. Preserve any adjacent media folders. Do not modify a live host project without authorization.

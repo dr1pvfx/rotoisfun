@@ -1,0 +1,183 @@
+mod api;
+mod edit;
+mod guided;
+mod helpers;
+mod hosts;
+mod mcp;
+mod media;
+mod model;
+mod render;
+mod store;
+mod trace;
+mod track;
+mod viewer;
+use anyhow::{Result, ensure};
+use api::*;
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::PathBuf,
+};
+
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    /// Register a trusted executable as NAME=PATH. Repeat for multiple helpers.
+    #[arg(long = "register", global = true)]
+    helpers: Vec<String>,
+    /// Upper bound for the shared CPU pool (defaults to available parallelism).
+    #[arg(long, global = true)]
+    threads: Option<usize>,
+    #[command(subcommand)]
+    command: Action,
+}
+#[derive(Subcommand)]
+enum Action {
+    /// Create a new .roto shot.
+    Init(Init),
+    /// Read the inventory or fetch one shape.
+    Inspect(Inspect),
+    /// Apply a JSON array of edits from stdin, a file, or --json.
+    Apply {
+        project: PathBuf,
+        #[arg(long)]
+        revision: u64,
+        #[arg(long, conflicts_with = "json")]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: Option<String>,
+    },
+    /// Write a PNG for plate, overlay, alpha, black or white review.
+    Preview {
+        #[command(flatten)]
+        request: Preview,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Track a shape using image detail.
+    Track(Track),
+    /// Vectorize the main outline of a raster layer.
+    Trace(Trace),
+    /// Run a registered local model or the built-in chroma key.
+    Assist {
+        #[command(flatten)]
+        request: Assist,
+        #[arg(long, default_value = "{}")]
+        options: String,
+    },
+    /// List model sources and registered helpers.
+    Models,
+    /// Read the embedded agent workflow, recipes, or edge and motion guidance.
+    Guide(Guide),
+    /// Render RGBA PNG or split-channel EXR sequences.
+    Render(Render),
+    /// Generate a Nuke .nk or a Flame Batch .py builder.
+    Export(Export),
+    /// Scan a range for bad plates or suspicious area changes.
+    Qc(Qc),
+    /// Print JSON Schema for .roto projects or edit arrays.
+    Schema {
+        #[arg(default_value = "project")]
+        kind: String,
+    },
+    /// Open a local spline workspace. Prints a private loopback URL.
+    Serve {
+        project: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
+    /// Start the native stdio MCP server.
+    Mcp {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
+}
+fn execute(cli: Cli) -> Result<Option<Value>> {
+    helpers::register(cli.helpers)?;
+    if let Some(threads) = cli.threads {
+        ensure!(threads > 0, "threads must be positive");
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build_global()?;
+    }
+    let v = match cli.command {
+        Action::Init(p) => p.run()?,
+        Action::Inspect(p) => p.run()?,
+        Action::Apply {
+            project,
+            revision,
+            file,
+            json: raw,
+        } => {
+            let mut s = String::new();
+            if let Some(raw) = raw {
+                s = raw
+            } else if let Some(path) = file {
+                s = fs::read_to_string(path)?
+            } else {
+                std::io::stdin().read_to_string(&mut s)?;
+            }
+            Apply {
+                project,
+                revision,
+                edits: serde_json::from_str(&s)?,
+            }
+            .run()?
+        }
+        Action::Preview { request, output } => {
+            ensure!(
+                output.extension().is_some_and(|s| s == "png"),
+                "preview output must end in .png"
+            );
+            let (mut v, bytes) = request.image()?;
+            fs::File::create_new(&output)?.write_all(&bytes)?;
+            v["output"] = json!(output);
+            v
+        }
+        Action::Trace(p) => p.run()?,
+        Action::Track(p) => p.run()?,
+        Action::Assist {
+            mut request,
+            options,
+        } => {
+            request.options = serde_json::from_str(&options)?;
+            request.run()?
+        }
+        Action::Models => helpers::list(),
+        Action::Guide(p) => p.run()?,
+        Action::Render(p) => p.run()?,
+        Action::Export(p) => p.run()?,
+        Action::Qc(p) => p.run()?,
+        Action::Schema { kind } => match kind.as_str() {
+            "project" => json!(schemars::schema_for!(model::Project)),
+            "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
+            _ => anyhow::bail!("choose project or edits"),
+        },
+        Action::Serve { project, port } => {
+            viewer::serve(&project, port)?;
+            return Ok(None);
+        }
+        Action::Mcp { root } => {
+            store::restrict(&root)?;
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()?
+                .block_on(mcp::serve())?;
+            return Ok(None);
+        }
+    };
+    Ok(Some(v))
+}
+fn main() {
+    match execute(Cli::parse()) {
+        Ok(Some(v)) => println!("{v}"),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("{}", json!({"error":format!("{e:#}")}));
+            std::process::exit(1)
+        }
+    }
+}

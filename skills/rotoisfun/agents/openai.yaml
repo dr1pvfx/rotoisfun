@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rotoisfun"
+  short_description: "Rotoscope a shot from a brief, then render and review"
+  default_prompt: "Use $rotoisfun to isolate the requested subject in this shot and deliver a checked matte and editable project."

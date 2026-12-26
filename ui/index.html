@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>rotoisfun</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M4.5 26.5 8 11.5C10.7 1 32 2.5 26.8 15 23.6 22.8 9 23 9.5 17 10 11.6 18 18 22 26" stroke="currentColor" stroke-width="3.5"/>
+        <path d="M2 24h5v5H2zm17.5 0h5v5h-5zM6 8h5v5H6z" fill="currentColor"/>
+      </svg>rotoisfun
+    </div>
+    <div class="divider"></div>
+    <div class="filename"><span id="title">Loading…</span><span id="dirty" hidden>●</span></div>
+    <button id="brief" hidden data-icon="notes">Brief</button>
+    <span class="space"></span>
+    <button data-icon="undo" id="undo" title="Undo (⌘/Ctrl Z)"></button>
+    <button data-icon="redo" id="redo" title="Redo (⌘/Ctrl Shift Z)"></button>
+    <div class="divider"></div>
+    <button data-icon="keyboard" id="help" title="Keyboard shortcuts (?)"></button>
+    <button data-icon="refresh" id="reload" title="Reload changes from disk"></button>
+    <button data-icon="save" id="save" class="primary" title="Save project (⌘/Ctrl S)">Save</button>
+  </header>
+  <main>
+    <section id="canvasArea" aria-label="Rotoscope viewer">
+      <div class="row viewport-head">
+        <div class="group" id="views">
+          <button data-view="plate" title="Plate only (1)">Plate</button>
+          <button data-view="overlay" class="on" title="Edit over plate (2)">Overlay</button>
+          <button data-view="matte" title="Combined alpha (3)">Matte</button>
+        </div>
+        <span id="res" class="mono muted"></span>
+        <select id="plane" hidden aria-label="Matte channel" title="Isolate a matte channel"></select>
+        <span class="space"></span>
+        <button id="ghosts" data-icon="ghosts" title="Previous key in blue, next key in orange (O)"></button>
+        <button id="lines" data-icon="spline" class="on" title="Show or hide splines (H)"></button>
+        <button id="tint" data-icon="tint" class="on" title="Tint shape interiors"></button>
+        <div class="divider"></div>
+        <button data-icon="minus" id="zoomOut" title="Zoom out (−)"></button>
+        <button id="zoom" class="mono" title="Actual size (0)">100%</button>
+        <button data-icon="plus" id="zoomIn" title="Zoom in (+)"></button>
+        <button data-icon="fit" id="fit" title="Fit to viewer (F)"></button>
+        <button data-icon="panel" id="dock" title="Toggle inspector (Tab)"></button>
+      </div>
+      <div id="viewport">
+        <canvas id="canvas" tabindex="0" aria-label="Spline editing canvas"></canvas>
+        <span id="viewerState" role="status" hidden></span>
+        <nav class="toolbox" aria-label="Spline tools">
+          <button data-tool="select" data-icon="select" title="Select and edit points (V)"></button>
+          <button data-tool="transform" data-icon="transform" title="Transform shape (T)"></button>
+          <hr>
+          <button data-tool="pen" data-icon="pen" title="Bézier pen (P)"></button>
+          <button data-tool="ellipse" data-icon="ellipse" title="Ellipse (E)"></button>
+          <button data-tool="rect" data-icon="rect" title="Rectangle (R)"></button>
+          <hr>
+          <button data-tool="hand" data-icon="hand" title="Pan (G or middle drag)"></button>
+        </nav>
+      </div>
+      <div id="timeline">
+        <div id="resize" title="Drag to resize timeline"></div>
+        <div class="row transport">
+          <input type="number" class="mono" id="frame" aria-label="Current frame">
+          <span class="mono muted" id="fps"></span>
+          <span class="space"></span>
+          <button id="first" data-icon="first" title="First frame (Home)"></button>
+          <button id="prev" data-icon="prev" title="Previous frame (←)"></button>
+          <button id="play" data-icon="play" title="Play or pause (Space)"></button>
+          <button id="next" data-icon="next" title="Next frame (→)"></button>
+          <button id="last" data-icon="last" title="Last frame (End)"></button>
+          <span class="space"></span>
+          <button id="prevKey" data-icon="prevKey" title="Previous key ([)"></button>
+          <button id="key" data-icon="key" title="Toggle key on selected shape (K)"></button>
+          <button id="nextKey" data-icon="nextKey" title="Next key (])"></button>
+          <div class="divider"></div>
+          <button id="range" data-icon="fitTime" title="Fit timeline"></button>
+        </div>
+        <div id="tracks"><canvas id="ruler" aria-label="Frame ruler and keyframes"></canvas></div>
+      </div>
+    </section>
+    <aside id="inspector">
+      <section id="stack">
+        <div class="row heading">
+          <h2>Shapes</h2><span id="count" class="mono muted"></span><span class="space"></span>
+          <button id="up" data-icon="up" title="Move forward"></button>
+          <button id="down" data-icon="down" title="Move backward"></button>
+          <button id="copy" data-icon="copy" title="Duplicate (⌘/Ctrl D)"></button>
+          <button id="delete" data-icon="trash" title="Delete shape"></button>
+        </div>
+        <div id="layers"></div>
+      </section>
+      <section id="properties">
+        <div class="row heading">
+          <h2>Inspector</h2><span class="space"></span><span class="mono muted" id="summary"></span>
+        </div>
+        <div id="empty">Select a shape to edit its properties.</div>
+        <div id="fields" hidden>
+          <div class="form">
+            <label>Name <input id="name" autocomplete="off"></label>
+            <label>Channel <input id="channel" autocomplete="off" list="channels"></label><datalist id="channels"></datalist>
+            <label>Operation
+              <select id="mode">
+                <option value="add">Add</option><option value="subtract">Subtract</option>
+                <option value="intersect">Intersect</option><option value="xor">Xor</option>
+              </select>
+            </label>
+            <div class="field">Active <div class="pair">
+              <input id="start" type="number" class="mono" title="First visible frame" aria-label="First visible frame">
+              <span>–</span>
+              <input id="end" type="number" class="mono" title="Last visible frame" aria-label="Last visible frame">
+            </div></div>
+          </div>
+          <div class="form">
+            <div class="row"><h3>Animation</h3><span class="space"></span><span class="mono" id="keyState"></span></div>
+            <label>Opacity <span class="pair">
+              <input type="range" min="0" max="100" step="0.1" id="mix" aria-label="Opacity slider">
+              <span class="unit"><input id="opacity" aria-label="Opacity percent" type="number" min="0" max="100" step="0.1" class="mono">%</span>
+            </span></label>
+            <label>Feather <span class="unit"><input id="feather" type="number" min="0" max="4096" step="0.1" class="mono">px</span></label>
+            <label>Interpolation <select id="hold"><option value="linear">Linear</option><option value="hold">Hold</option></select></label>
+            <div class="row key-actions">
+              <button id="addKey" data-icon="key">Set key</button>
+              <button id="removeKey" data-icon="removeKey">Remove</button>
+            </div>
+          </div>
+          <div class="form">
+            <div class="row"><h3 id="xyTitle">Shape center</h3></div>
+            <div class="pair">
+              <label class="unit">X <input type="number" id="x" class="mono" step="0.1"></label>
+              <label class="unit">Y <input type="number" id="y" class="mono" step="0.1"></label>
+            </div>
+            <div class="row key-actions">
+              <button id="smooth" data-icon="curve">Smooth</button>
+              <button id="corner" data-icon="corner">Corner</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+  <footer>
+    <span id="hint"></span><span class="space"></span>
+    <span id="xy" class="mono"></span>
+    <span id="revision" class="mono"></span>
+  </footer>
+  <div id="toast" role="alert" hidden></div>
+  <dialog>
+    <div class="row heading"><h2 id="modalHeading"></h2><span class="space"></span>
+    <button data-icon="close" id="close" title="Close (Esc)"></button></div>
+    <div id="modalText"></div>
+    <div id="actions" class="row"></div>
+  </dialog>
+</body>
+</html>

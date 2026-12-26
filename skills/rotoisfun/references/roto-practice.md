@@ -1,0 +1,29 @@
+# Edge and motion decisions
+
+## Block motion before detail
+
+Watch the motion in both directions. Mark entrances, exits, pose extremes, contact, reversals, sharp velocity changes, profile changes and occlusion boundaries. Start a part on a clear representative pose. For a walking subject, separate upper arm, forearm and hand, overlap inside the sleeve, and use a separate holdout for an intervening railing. For a wheel, separate outer tire, inner opening and any visible spokes. Maintain overlap on opaque interiors. Avoid overlapping two semitransparent shapes at the silhouette, where over-compositing would increase coverage.
+
+Place anchors at persistent landmarks, changes of curvature and true corners. Let long handles carry a broad arc. Keep the same anchor attached to the same landmark throughout the shot. Move the part as a whole before moving individual points. A small point correction on every frame tends to make the contour swim. For an arc, test the midpoint between two keys and divide again only where interpolation misses. Hold outgoing interpolation for a genuine jump. If topology changes, split the part or divide its lifetime. Adding a point by splitting a segment preserves the full animation.
+
+The [Boris FX breakdown of roto technique](https://www.borisfxlive.com/news/the-invisible-art-of-roto/) discusses extremes, subdivision and shape planning. [Silhouette tracking guidance](https://borisfx.com/documentation/silhouette-2027.0/Silhouette-2027/Tutorials-Tracker.html) covers anchors and corrections. Rotoisfun's built-in tracker estimates translation. Use manual rotation, scale and deformation keys for perspective changes. If a match drifts, revert the affected keys and start again from the last reliable pose. Stop at an occluder and seed the far side independently.
+
+## Choose a matte representation
+
+- **Opaque edge** Inspect contrast in the least contaminated color channel. For a sharp sampled edge, aim the path at the perceived half-coverage boundary and account for antialiasing. A garbage matte may be conservative if another key owns the final edge.
+- **Soft edge** Estimate the width of the in-focus transition perpendicular to the contour, ideally where foreground and background colors are locally stable. For known foreground F and background B, estimate coverage from the observed value C as (C − B) / (F − B) in linear light. Ignore channels with little separation. Use this as a check, never as an assumption that all soft pixels are partially transparent. Rotoisfun feather is symmetric and uniform per key. Separate regions when softness differs along the boundary.
+- **Hair, fabric, glass, thin wires** Preserve continuous alpha. A trace takes one exterior and loses holes and partial coverage. Use a solid inner core, a soft edge pass, and restrained outside cleanup. Inspect negative spaces. If the edge pass already contains the core, keep the solid correction inside the fully opaque region. A dirty plate over a new background may show spill even with correct coverage. Matte delivery and color despill are separate tasks.
+- **Screen work** Use CorridorKey 2 for green or blue plates when configured. Consider a first-frame hint for a confusing background. Inspect screen-colored wardrobe, contact shadows, hair, spill and reflected screens. The built-in chroma helper measures color dominance and works best as a rough start on simple screens. SAM 3 text can include several matching objects. For one instance, narrow the prompt, choose a box with SAM 2 or isolate with a tracked holdout.
+- **Occlusion** A subtract shape affects only earlier coverage on its channel. Repeat the holdout in every affected split. If the deliverable needs both an occluded subject and a clean silhouette, keep them distinct and inspect how their union behaves. Set start and end explicitly for shapes that are only visible during part of the range.
+
+## Motion blur
+
+Determine shutter angle and temporal alignment from metadata or repeated edges. A centered 180° exposure spans 0.5 frames. At 24 pixels of motion per frame it covers roughly 12 pixels, with spatial defocus on top. For a moving opaque subject, animate the underlying contour through its exposure center. Avoid tracing the outer blur envelope and then integrating that same movement again. Compare lead and trail separately. If the smear is offset, adjust key timing or use a localized soft raster. The renderer samples a centered shutter, clamps at the project endpoints and holds raster mattes during the exposure. Include handles for realistic head and tail motion.
+
+Start with 8 samples for review. Increase to 16 or 32 at a fast edge, compare the result at 100%, and keep increasing if you see distinct exposure steps. Tune defocus on a slow frame before adding motion integration. Inspect at a crossing for a doubled edge or dark gap. Treat fast translucent fans, reflections and changing topology as separate problems.
+
+Compare the [Foundry Roto reference](https://learn.foundry.com/nuke/content/reference_guide/draw_nodes/roto.html) for feather and motion controls and the [Silhouette Roto reference](https://cdn.borisfx.com/borisfx/Documentation/silhouette-2025.5/silhouette-2025.5/Nodes-Roto.html) for temporal sampling, layer motion and endpoint handling. Host controls differ from the renderer. Compare pixels after a handoff.
+
+## Review
+
+Check black, white and a high-contrast color if available. Scrub at speed for chatter, then step frame by frame through turns, overlaps and holdouts. Test full black outside the requested matte, full coverage on intended solid interiors, no pinholes and plausible edge rolloff. Deliberate partial transparency and full-frame subjects are valid exceptions. Check each plane separately, then their union. Check combinations against the brief where two deliverables overlap. Never multiply alpha twice when previewing premultiplied images.

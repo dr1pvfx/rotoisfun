@@ -1,0 +1,13 @@
+{
+  "helpers": [
+    {"name":"chroma","use":"Built-in green or blue dominance key. No weights.","options":{"screen":"green","low":0.03,"high":0.38}},
+    {"name":"guided","use":"Edge-aware luma refinement. Mutes the input raster on success.","options":{"raster":"rough","radius":5,"epsilon":0.001}},
+    {"name":"sam3","use":"Text-prompted video segmentation","code":"https://github.com/facebookresearch/sam3","weights":"https://huggingface.co/facebook/sam3/tree/main","options":{"text":"red bicycle"}},
+    {"name":"sam2","use":"Box-prompted video segmentation","code":"https://github.com/facebookresearch/sam2","weights":"https://huggingface.co/facebook/sam2.1-hiera-large/tree/main","options":{"box":[10,20,80,150]}},
+    {"name":"corridorkey2","use":"Green or blue screen matting","code":"https://github.com/nikopueringer/CorridorKey2.0","weights":"https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main","options":{}}
+  ],
+  "import": [
+    {"name":"Sammie-Roto","code":"https://github.com/Zarxrax/Sammie-Roto","use":"Attach exported PNG sequences via the raster edit."},
+    {"name":"MatAnyone","code":"https://github.com/pq-yang/MatAnyone","weights":"https://huggingface.co/PeiqingYang/MatAnyone/tree/main","use":"Import human alpha sequences as raster layers."}
+  ]
+}

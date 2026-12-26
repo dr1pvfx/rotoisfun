@@ -1,0 +1,229 @@
+:root {
+  color-scheme: dark;
+  --bg: #15161a;
+  --panel: #1d1f24;
+  --raised: #272a31;
+  --line: #32353d;
+  --subtle: #25272d;
+  --ink: #e8ebee;
+  --muted: #9da2ae;
+  --accent: #c5f47e;
+  --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --inspector: 286px;
+  --timeline: clamp(148px,23vh,242px);
+  font: 12px/1.35 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0;
+  display: grid;
+  height: 100dvh;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr) 25px;
+  overflow: hidden;
+  user-select: none;
+}
+h2,h3 { font-weight: 580; font-size: 13px; letter-spacing: -.01em; margin: 0 }
+h3 { font-size: 12px; color: var(--ink) }
+.row, header, footer, .pair, .group, .brand, .filename, button { display: flex; align-items: center }
+header, footer, .heading, .viewport-head, .transport { padding: 0 12px; gap: 3px; flex-shrink: 0 }
+header { background: var(--panel); border-bottom: 1px solid var(--line); padding-inline: 16px; gap: 5px }
+.space { flex: 1 1 0 }
+.muted, footer { color: var(--muted) }
+.mono { font-family: var(--mono); letter-spacing: -.025em; font-size: 11px }
+.divider { margin: 0 6px; height: 17px; width: 1px; background: #383b43; flex-shrink: 0 }
+.brand { font-weight: 750; font-size: 18px; letter-spacing: -.055em; gap: 7px; padding-right: 7px }
+.brand svg { color: var(--accent) }
+.filename { font-size: 13px; gap: 8px; min-width: 20px; margin: 0 7px }
+#title, #hint, .shape-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#dirty { color: var(--accent); font-size: 8px }
+#brief { color: var(--muted) }
+button, input, select {
+  color: inherit;
+  font: inherit;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  margin: 0;
+}
+button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  gap: 6px;
+  color: #bfc4ce;
+  padding: 0 6px;
+  font-weight: 500;
+  cursor: pointer;
+}
+button svg { width: 16px; height: 16px; flex-shrink: 0 }
+button:hover:not(:disabled) { color: white; background: #ffffff10 }
+button.on, button.on:hover:not(:disabled) { color: var(--accent); background: #b5ef631a }
+button:disabled, input:disabled, select:disabled { opacity: .35; cursor: default }
+button:focus-visible, input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1px }
+.primary { font-weight: 620; color: #182208; background: var(--accent); padding-inline: 13px }
+.primary:hover:not(:disabled), .toolbox button.on:hover:not(:disabled) { color: #101409; background: #d7ff9f }
+#save { margin-left: 7px; height: 30px }
+main { display: grid; grid-template-columns: minmax(0, 1fr) var(--inspector); position: relative; min-height: 0 }
+#canvasArea { display: grid; grid-template-rows: 40px minmax(0, 1fr) min(50%,var(--timeline)); min-height: 0; min-width: 0 }
+.viewport-head, .transport { background: var(--panel) }
+.viewport-head { border-bottom: 1px solid var(--line); padding-left: 10px; gap: 2px }
+.group { padding: 2px; border-radius: 6px; background: var(--bg) }
+.group button { padding: 0 12px; height: 24px; font-size: 11px }
+.group button.on, .group button.on:hover:not(:disabled) { background: #393c44; color: white }
+#res, #fps { margin-left: 10px }
+#plane { width: clamp(90px,14vw,156px); margin-left: 6px; font-size: 11px }
+#zoom { min-width: 47px; font-size: 11px }
+#viewport { position: relative; overflow: hidden; background: #0e0f12 }
+canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none }
+.toolbox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: absolute;
+  top: 12px;
+  left: 10px;
+  max-height: calc(100% - 24px);
+  padding: 4px;
+  gap: 3px;
+  background: #22242bec;
+  border-radius: 8px;
+  border: 1px solid #ffffff14;
+  box-shadow: 0 5px 16px #0003;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.toolbox button { width: 32px; height: 32px; color: #d2d6dc }
+.toolbox svg { width: 19px; height: 19px }
+.toolbox button.on { color: #172109; background: var(--accent) }
+hr { height: 1px; width: 24px; background: #41444c; border: 0; margin: 2px 0; flex-shrink: 0 }
+#viewerState {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  background: #17191edb;
+  color: #dde1eb;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font: 11px var(--mono);
+  max-width: 75%;
+  pointer-events: none;
+}
+#timeline { background: #191b20; position: relative; display: grid; grid-template-rows: 42px minmax(0, 1fr); min-width: 0 }
+#resize { position: absolute; inset: -3px 0 auto; height: 7px; cursor: row-resize; touch-action: none }
+#resize:hover { background: #c5f47e42 }
+.transport { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line) }
+#frame { color: var(--accent); text-align: center; font-size: 12px; width: 72px }
+#play { background: var(--line); color: var(--ink); width: 36px }
+#play:hover { background: #424650 }
+#tracks { overflow: hidden; min-height: 0 }
+#inspector { display: grid; grid-template-rows: minmax(100px, 1fr) minmax(0, min(70%,490px)); background: var(--panel); border-left: 1px solid var(--line); min-height: 0 }
+.heading { height: 40px; gap: 1px; border-bottom: 1px solid var(--line) }
+#stack { display: flex; flex-direction: column; min-height: 0 }
+#count { margin-left: 8px; background: var(--line); border-radius: 5px; padding: 1px 5px }
+#layers, #properties { overflow: auto; scrollbar-width: thin; scrollbar-color: #444751 transparent }
+#layers { flex: 1; background: #1a1b20; padding: 6px }
+#layers .row { height: 32px; border-radius: 5px; gap: 1px; padding: 0 4px; cursor: pointer }
+#layers .row:hover { background: #ffffff0a }
+#layers .selected, #layers .selected:hover { background: #373a42 }
+#layers .disabled .shape-name { color: #868994 }
+#layers .row button { width: 26px; min-width: 26px; height: 26px }
+#layers .row .shape-name { justify-content: flex-start; text-align: left; flex: 1; min-width: 10px; padding-left: 6px; display: block; width: 100%; color: var(--ink) }
+#layers .row .operation { color: var(--muted); font-size: 12px; width: 16px; text-align: center; flex-shrink: 0 }
+.swatch { flex-shrink: 0; height: 11px; width: 3px; margin: 0 3px; border-radius: 1px }
+#properties { border-top: 1px solid var(--line) }
+#properties .heading { position: sticky; top: 0; background: var(--panel); z-index: 1 }
+#empty, .empty-stack {
+  color: var(--muted);
+  padding: 28px 16px;
+  text-align: center;
+  line-height: 1.65;
+  text-wrap: balance;
+}
+.empty-stack button { background: var(--raised); margin: 0 auto 10px; display: flex; padding: 0 12px; color: var(--ink) }
+.form { padding: 13px; border-bottom: 1px solid var(--line); display: grid; gap: 9px; color: #bdc2cd }
+.form label:not(.unit), .field { display: grid; align-items: center; grid-template-columns: 90px minmax(0, 1fr) }
+.pair { gap: 6px }
+.pair > * { min-width: 0 }
+input, select, .unit {
+  box-sizing: border-box;
+  background: #141519;
+  border-radius: 4px;
+  border: 1px solid #33353e;
+  color: var(--ink);
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+}
+select { cursor: pointer }
+input::-webkit-inner-spin-button { -webkit-appearance: none }
+input[type=number] { -moz-appearance: textfield }
+input[type=range] { appearance: auto; flex: 1; padding: 0; height: 4px; accent-color: var(--accent); cursor: ew-resize }
+#mix + .unit { width: 68px }
+.unit { display: flex; align-items: center; gap: 4px; color: var(--muted); font: 11px var(--mono) }
+.unit input { flex: 1; height: 100%; padding: 0; border: none; background: transparent }
+.unit:focus-within { border-color: var(--accent) }
+.unit input:focus { outline: none }
+.key-actions { gap: 6px }
+.key-actions button { background: var(--raised); flex: 1; border: 1px solid #ffffff05 }
+#keyState { color: var(--accent) }
+footer { border-top: 1px solid var(--line); font-size: 11px; gap: 12px }
+#revision, #xy { flex-shrink: 0 }
+#toast {
+  position: fixed;
+  inset: auto auto 42px 50%;
+  transform: translateX(-50%);
+  color: var(--ink);
+  background: #33363f;
+  border: 1px solid #464a55;
+  padding: 8px 14px;
+  border-radius: 6px;
+  z-index: 2;
+  box-shadow: 0 3px 18px #0004;
+  pointer-events: none;
+}
+dialog { width: min(94vw, 460px); max-height: 85vh; background: var(--panel); color: var(--ink); border: 1px solid #454853; border-radius: 10px; padding: 0 }
+dialog::backdrop { background: #0008 }
+dialog .heading { padding-left: 18px; height: 44px }
+#modalText { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px 18px; user-select: text; line-height: 1.6 }
+#modalText .row { padding: 5px 0; gap: 4px }
+#actions:not(:empty) { padding: 0 16px 16px; justify-content: flex-end; gap: 8px; flex-wrap: wrap }
+kbd { border: 1px solid #484b53; border-bottom-width: 2px; background: var(--raised); padding: 1px 6px; border-radius: 4px; font: 11px/1.5 var(--mono) }
+body.wide main { grid-template-columns: minmax(0,1fr) }
+body.wide #inspector { display: none }
+@media (max-width: 910px) {
+  :root { --inspector: 255px }
+  #fps, #res { display: none }
+  .transport, .viewport-head { gap: 0; padding-inline: 6px }
+  .form label:not(.unit), .field { grid-template-columns: 80px minmax(0, 1fr) }
+}
+@media (max-width: 754px) {
+  main { grid-template-columns: minmax(0, 1fr) }
+  #inspector { position: absolute; inset: 40px 0 0 auto; width: var(--inspector); box-shadow: -8px 0 20px #0004 }
+  .brand { font-size: 0; gap: 0; padding-right: 0 }
+  header { padding-inline: 8px; gap: 1px }
+  .filename { margin-inline: 1px }
+  #xy, header .divider { display: none }
+}
+@media (max-width: 530px) {
+  #zoomOut, #zoomIn, #first, #last, .divider, #tint, #ghosts { display: none }
+  .group button { padding-inline: 6px }
+  #brief { font-size: 0; gap: 0 }
+  #save { padding: 0 7px }
+  #frame { width: 57px }
+  .toolbox { left: 5px }
+  .viewport-head:has(#plane:not([hidden])) #zoom { display: none }
+  #plane { width: 75px }
+}
+@media (max-width: 380px) {
+  #zoom, #range { display: none }
+  .brand { display: none }
+  .filename { font-size: 11px }
+}
