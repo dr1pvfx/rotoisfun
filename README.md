@@ -657,11 +657,19 @@ rotoisfun --backends "$profiles" mcp --root /absolute/path/to/shots
 | --- | --- |
 | [DaVinci Resolve](docs/grading.md) | Clip-linked multilayer EXR, optional RGB mask packs, channel map and per-frame QC. |
 | [Nuke](docs/hosts.md#nuke) | A native `.nk` graph with editable Roto curves, per-channel outputs and Read nodes for baked rasters. |
+| [Nuke SmartVectors](docs/smart-vectors.md) | Track paint with roto and depth. Get float EXRs, a reference STMap, confidence passes and a connected NukeX graph. |
 | [Flame GMask Tracer](docs/hosts.md#flame-gmask-tracer) | An ASCII `.mask` setup with named, animated splines and Bézier handles. Use **Load Node** on a GMask Tracer. |
 | [Flame Batch](docs/hosts.md#autodesk-flame-batch) | A Python builder with one Tracer setup per vector channel and combined and split EXRs. Run it inside Flame to save a native `.batch`. |
 | [OpenEXR](docs/hosts.md#reference-mattes) | Premultiplied white RGBA half with combined alpha and named planes such as `paint.A`, `wheels.A` and `glass.A`. |
 | PNG | Straight white RGBA16 with linear coverage in alpha. Select a split with `--channel`. |
 | PNG splits | `png-splits` writes 16-bit grayscale mattes in one pass, organized as `alpha/matte.1001.png`, `hair/matte.1001.png` and so on. |
+
+For paint on a moving surface, run the [offline extractor](docs/smart-vectors.md) from the checkout in the grading Python environment. Open the resulting `smart_vectors.nk` and replace the checker with your art.
+
+```sh
+python -m smart_vectors shot.roto --surface sign --reference 1012 \
+  --depth 'depth.####.exr' --output delivery/sign-vectors
+```
 
 Try the handoffs on the two-channel project from the quick start.
 
