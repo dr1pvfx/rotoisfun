@@ -72,7 +72,7 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
-    /// Reconstruct an SDR movie as USD and MaterialX. Learned backends are research only.
+    /// Reconstruct an SDR movie as USD and MaterialX. Research only. Check model licenses before use.
     VideoScene(matchmove::VideoScene),
     /// Solve a camera, distortion maps and projected scene. See guide matchmove.
     Matchmove(Box<matchmove::Matchmove>),
@@ -180,7 +180,7 @@ enum Action {
     },
     /// Export animated mesh, camera, normals, UVs and reference-frame ST maps.
     Surface(surface::Surface),
-    /// List model sources and registered helpers.
+    /// List registered helpers, Hugging Face model sources and research restrictions.
     Models,
     /// Read the embedded agent workflow, recipes, or edge and motion guidance.
     Guide(Guide),

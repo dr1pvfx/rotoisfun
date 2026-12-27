@@ -4,21 +4,18 @@ Use the [local face solver](../helpers/face_mesh.py) for a single visible face, 
 
 ## Install the optional solver
 
-Use a separate Python environment. The 70-frame daylight portrait was tested on Apple silicon with Python 3.11 and MediaPipe 1.5.0. Movie decoding needs FFmpeg and ffprobe on PATH. The solver reads local assets only. [Google's SDK notes](https://pypi.org/project/mediapipe/) describe on-device input processing and separate usage and performance metrics. Review the SDK and model terms before using it with production media.
+Use a separate Python environment. The 70-frame daylight portrait was tested on Apple silicon with Python 3.11 and MediaPipe 1.5.0. Movie decoding needs FFmpeg and ffprobe on PATH. The solver reads local assets only. [Google's SDK notes](https://pypi.org/project/mediapipe/) describe on-device input processing and separate usage and performance metrics. Review the SDK and model terms before using it for research.
 
-When approved, download Google's [Face Landmarker task model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) and the [canonical face OBJ from MediaPipe](https://github.com/google-ai-edge/mediapipe/blob/e41c6b6251f5a469f031e876ccd7d287568b0e2b/mediapipe/modules/face_geometry/data/canonical_face_model.obj). Keep both outside the writable shot tree. The OBJ supplies static topology and texture coordinates. Review the [upstream license](https://github.com/google-ai-edge/mediapipe/blob/e41c6b6251f5a469f031e876ccd7d287568b0e2b/LICENSE) and preserve applicable notices when sharing derived assets.
+Supply an authorized local copy of Google’s `face_landmarker.task` and the matching MediaPipe `canonical_face_model.obj` from revision `e41c6b6251f5a469f031e876ccd7d287568b0e2b`. Keep both outside the writable shot tree. The OBJ supplies static topology and texture coordinates. Review the [upstream license](https://github.com/google-ai-edge/mediapipe/blob/e41c6b6251f5a469f031e876ccd7d287568b0e2b/LICENSE) and preserve applicable notices when sharing derived assets.
 
-From the checkout, choose a new directory for the environment and downloads.
+From the checkout, choose a new directory for the environment and local files. Replace the example paths with your files.
 
 ```sh
 solver="$HOME/.local/share/rotoisfun/face"
 mkdir -p "$solver"
 python3.11 -m venv "$solver/venv"
 "$solver/venv/bin/python" -m pip install mediapipe numpy opencv-contrib-python
-curl -fL -o "$solver/face_landmarker.task" \
-  https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
-curl -fL -o "$solver/canonical_face_model.obj" \
-  https://raw.githubusercontent.com/google-ai-edge/mediapipe/e41c6b6251f5a469f031e876ccd7d287568b0e2b/mediapipe/modules/face_geometry/data/canonical_face_model.obj
+cp /trusted/face_landmarker.task /trusted/canonical_face_model.obj "$solver/"
 ```
 
 ## Register for MCP or the CLI

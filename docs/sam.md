@@ -10,7 +10,7 @@ Run these examples from the rotoisfun checkout in a POSIX shell. Set up only the
 
 ### SAM 2.1
 
-The [upstream installation instructions](https://github.com/facebookresearch/sam2#installation) cover Python 3.10+, PyTorch 2.5.1+ and torchvision 0.20.1+. Install a matching [PyTorch build](https://pytorch.org/get-started/locally/) for your hardware. An example with Meta's Large checkpoint follows.
+The [upstream installation instructions](https://github.com/facebookresearch/sam2#installation) cover Python 3.10+, PyTorch 2.5.1+ and torchvision 0.20.1+. Install a matching [PyTorch build](https://pytorch.org/get-started/locally/) for your hardware. Check the [SAM 2.1 Large model card and terms](https://huggingface.co/facebook/sam2.1-hiera-large) before running this example.
 
 ```sh
 python3.12 -m venv "$HOME/.venvs/roto-sam2"
@@ -20,7 +20,7 @@ python -m pip install 'git+https://github.com/facebookresearch/sam2.git'
 mkdir -p "$HOME/models"
 export ROTOISFUN_SAM2_CHECKPOINT="$HOME/models/sam2.1_hiera_large.pt"
 curl --fail --location --output "$ROTOISFUN_SAM2_CHECKPOINT" \
-  https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt
+  https://huggingface.co/facebook/sam2.1-hiera-large/resolve/main/sam2.1_hiera_large.pt
 ```
 
 The default device is CUDA where available and CPU otherwise. Override with `ROTOISFUN_SAM2_DEVICE=cpu` for CPU inference. When building without CUDA, set `SAM2_BUILD_CUDA=0` before installing SAM 2. This skips its optional CUDA extension.
@@ -29,10 +29,10 @@ Match the [checkpoint to the packaged configuration](https://github.com/facebook
 
 | Meta checkpoint | `ROTOISFUN_SAM2_CONFIG` |
 | --- | --- |
-| [Tiny](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt) | `configs/sam2.1/sam2.1_hiera_t.yaml` |
-| [Small](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt) | `configs/sam2.1/sam2.1_hiera_s.yaml` |
-| [Base Plus](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt) | `configs/sam2.1/sam2.1_hiera_b+.yaml` |
-| [Large](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt) | `configs/sam2.1/sam2.1_hiera_l.yaml` |
+| [Tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt) | `configs/sam2.1/sam2.1_hiera_t.yaml` |
+| [Small](https://huggingface.co/facebook/sam2.1-hiera-small/resolve/main/sam2.1_hiera_small.pt) | `configs/sam2.1/sam2.1_hiera_s.yaml` |
+| [Base Plus](https://huggingface.co/facebook/sam2.1-hiera-base-plus/resolve/main/sam2.1_hiera_base_plus.pt) | `configs/sam2.1/sam2.1_hiera_b+.yaml` |
+| [Large](https://huggingface.co/facebook/sam2.1-hiera-large/resolve/main/sam2.1_hiera_large.pt) | `configs/sam2.1/sam2.1_hiera_l.yaml` |
 
 ### SAM 3
 
@@ -162,4 +162,4 @@ Separate CPU checks used [Meta's SAM 2.1 code at revision `2b90b9f`](https://git
 - With the trained Hiera-Tiny checkpoint, both the video tracker and manual mode processed three 960 × 540 frames of [Ivan S's daylight portrait](https://www.pexels.com/video/a-woman-with-curly-hair-looking-at-the-camera-8488865/) through `rotoisfun refine`. Boxes and clicks on frames 1001 and 1003 selected the subject. Manual mode encoded two frames together and the third separately. Both runs passed face, clothing and background spot checks through guided refinement and stabilization. Some fine curls fell outside the manual selection. For a hair deliverable, widen the trimap around those strands and inspect the output of a dedicated matting pass.
 - With random initialization, a 157 × 89 synthetic sequence exercised a PNG16 seed at 1002, a box and clicks at 1003 and reverse propagation to 1001. A separate manual run used combined box and point keys. Both returned three full-sized binary masks.
 
-These runs skipped Meta's optional CUDA hole filling. GPU inference and trained SAM 3 remain unverified. Run a short representative clip in the actual model environment before production.
+These runs skipped Meta's optional CUDA hole filling. GPU inference and trained SAM 3 remain unverified. Run a short representative clip in the actual research environment.

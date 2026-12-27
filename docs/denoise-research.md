@@ -34,7 +34,7 @@ A separate [supervised trial](denoise.md#train-or-reuse-an-fp32-checkpoint) trai
 | Linear | 0.012342 | 0.010443 | 0.010338 | 1.0% |
 | Graded | 0.019964 | 0.016988 | 0.016465 | 3.1% |
 
-Both held-out ranges had exact add-back. The CLI reproduced the loaded worker's clean pixels. Frames from the same scene are a limited test of reuse. Validate on a different shot and compare with Neat at matched noise before using a checkpoint in production. For real matched grain-on and grain-off renders use the grain-off image directly whenever it is available.
+Both held-out ranges had exact add-back. The CLI reproduced the loaded worker's clean pixels. Frames from the same scene are a limited test of reuse. Validate on a different shot and compare with Neat at matched noise to test whether the checkpoint generalizes. For real matched grain-on and grain-off renders use the grain-off image directly whenever it is available.
 
 ### Checking the clean plate before add-back
 
@@ -69,13 +69,13 @@ The experimental convolutional network learns how much to mix the original, spat
 | --- | --- |
 | [Neat Video](https://www.neatvideo.com/features) | Check the profile on a texture-free area and verify [input gamma](https://www.neatvideo.com/user-guides/nv6/NVOFXUG.pdf#page=11) in the host. Tune temporal and spatial passes. Disable sharpening, dust and flicker repairs for this comparison. |
 | [Resolve Studio AI UltraNR](https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf#page=392) | Practical licensed spatial AI control. Compare it alone and with Resolve temporal NR to identify motion damage. |
-| [FastDVDnet](https://github.com/m-tassano/fastdvdnet) | MIT repository with [pretrained weights](https://github.com/m-tassano/fastdvdnet/blob/master/model.pth) for Gaussian noise levels 5–55 on a 255 scale. Its [reference wrapper](https://github.com/m-tassano/fastdvdnet/blob/master/fastdvdnet.py) clamps predictions to 0–1, which would discard signed shadows and HDR highlights. |
-| [PVDD](https://github.com/Marinyyt/PVDD) | MIT repository with [pretrained models](https://github.com/Marinyyt/PVDD#pre-trained-models) and separate RAW and sRGB paths. Its [sRGB demo](https://github.com/Marinyyt/PVDD/blob/main/test_video_pvdd_server.py) clamps to 0–1. A demosaiced wide-gamut linear EXR matches neither training representation. |
-| [RVRT](https://github.com/JingyunLiang/RVRT) | Gaussian denoising checkpoint. The project specifies CC BY-NC. Exclude from commercial trials without separate rights. |
+| [FastDVDnet](https://github.com/m-tassano/fastdvdnet) | MIT repository with pretrained weights for Gaussian noise levels 5–55 on a 255 scale. Its [reference wrapper](https://github.com/m-tassano/fastdvdnet/blob/master/fastdvdnet.py) clamps predictions to 0–1, which would discard signed shadows and HDR highlights. |
+| [PVDD](https://github.com/Marinyyt/PVDD) | MIT repository with pretrained models and separate RAW and sRGB paths. Its [sRGB demo](https://github.com/Marinyyt/PVDD/blob/main/test_video_pvdd_server.py) clamps to 0–1. A demosaiced wide-gamut linear EXR matches neither training representation. |
+| [RVRT](https://github.com/JingyunLiang/RVRT) | Gaussian denoising checkpoint. The project specifies CC BY-NC. Use only for permitted noncommercial research. |
 | [DeepFilmGrain](https://github.com/InterDigitalInc/DeepFilmGrain) | Paired image training for compression and synthesis. Useful experimental design, with no demonstrated match to Filmbox timing or color. |
 | [Open Image Denoise RT](https://www.openimagedenoise.org/documentation.html) | Targets Monte Carlo rendering and expects nonnegative HDR beauty values. Reserve for suitable CG passes. |
 
-Check the exact weights, code and training material terms separately before production use.
+Check the exact weights, code and training material terms separately before a research trial.
 
 ## RTX 6000 acceptance test
 
@@ -89,7 +89,7 @@ python -B skills/rotoisfun-dev/scripts/denoise_review.py --pilot pilot-cuda --me
 ```
 
 
-1. **Separate the footage types.** Include a camera-native linear shot, ACEScg shot and graded pair. For a pilot, try 48 consecutive native-resolution frames per shot with handles. Include a slow pan, moving hair over fine texture, disocclusion and a bright transient. Split at cuts. Keep the clean reference out of tuning and fitting. For camera noise, add a controlled test with known clean RGB, signal-dependent noise and measured channel correlations. Judge actual production material separately.
+1. **Separate the footage types.** Include a camera-native linear shot, ACEScg shot and graded pair. For a pilot, try 48 consecutive native-resolution frames per shot with handles. Include a slow pan, moving hair over fine texture, disocclusion and a bright transient. Split at cuts. Keep the clean reference out of tuning and fitting. For camera noise, add a controlled test with known clean RGB, signal-dependent noise and measured channel correlations. Evaluate authorized real footage separately.
 2. **Prove precision on disk.** Include negative channels, values above 1, near-black ramps, close HALF steps and an alpha edge. [ACEScg](https://docs.acescentral.com/specifications/acescg) permits negative components. [OpenEXR](https://openexr.com/en/latest/TechnicalIntroduction.html) HALF expands losslessly to FLOAT. Use FLOAT processing and lossless ZIP. Read back bypass, clean, residual and add-back. Check finite values, alpha, windows, pixel aspect, primaries and frame IDs. Count differences after rounding the add-back to the source type and report maximum absolute error before rounding. Investigate every HALF mismatch.
 3. **Match noise reduction first.** On aligned flat patches in three exposure bands, compare RMS per channel after removing the patch mean. With a clean reference use the error image. Without one, measure frame differences on locked patches and flag correlated noise. Record residual color covariance, spatial spectrum and lag-one correlation. Compare edge width, overshoot, texture contrast and trailing errors at matched noise. Track several points through motion and inspect surrounding frames at full size and show speed under the same viewing transform.
 4. **Try the comp.** Blind-review the plate, clean, amplified signed residual and regrained repair. Reject readable text, persistent strands or silhouettes in removed grain, waxy skin, ringing, tile seams, unstable grain, ghosts and double grain at the matte. Favor the gentler treatment if the gain disappears after the comp.
