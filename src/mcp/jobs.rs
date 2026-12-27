@@ -21,7 +21,7 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Status {
-    /// Opaque ID returned by submit_solve or submit_grade_prep in this server session.
+    /// Opaque ID returned by submit_solve, submit_grade_prep, submit_denoise or submit_regrain in this server session.
     pub job: String,
 }
 
@@ -56,6 +56,14 @@ fn diagnosis(error: &anyhow::Error) -> &'static str {
         (
             "--enable-resolve",
             "Start the server with --enable-resolve for live Resolve access.",
+        ),
+        (
+            "plate output directory",
+            "Choose a fresh plate output directory.",
+        ),
+        (
+            "plate prep:",
+            "Plate prep failed. Run denoise or regrain with dry_run=true and check the media, settings and local diagnostics.",
         ),
         (
             "grading output directory",

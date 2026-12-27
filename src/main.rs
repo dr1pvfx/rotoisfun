@@ -20,6 +20,7 @@ mod model;
 mod motion;
 mod motion_qc;
 mod ocio;
+mod plate;
 mod refine;
 mod render;
 mod review_gif;
@@ -71,6 +72,10 @@ struct Cli {
 enum Action {
     /// Prepare raster grading masks, optionally with source or OCIO-converted picture.
     GradePrep(Box<grade::Grade>),
+    /// Separate a float EXR plate into clean RGB and a signed residual. See guide denoise.
+    Denoise(Box<plate::Denoise>),
+    /// Add a signed residual back to a clean plate or comp, optionally through a mask.
+    Regrain(plate::Regrain),
     /// Estimate metric Z and near/mid/far masks. See guide depth and set --depth-model.
     Depth(Box<grade::Grade>),
     /// Inspect named grading mattes in one EXR as a labeled PNG.
@@ -179,7 +184,7 @@ enum Action {
     Qc(Qc),
     /// Check topology, edge quality, temporal stability and optional reference agreement.
     MatteCheck(matte_check::Check),
-    /// Print JSON Schema for project, edits, solve, grading, depth or recipe.
+    /// Print JSON Schema for project, edits, solve, grading, depth, denoise, regrain or recipe.
     Schema {
         #[arg(default_value = "project")]
         kind: String,
@@ -209,6 +214,8 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
     }
     let v = match cli.command {
         Action::GradePrep(p) => p.run()?,
+        Action::Denoise(p) => p.run()?,
+        Action::Regrain(p) => p.run()?,
         Action::Depth(p) => p.depth_only().run()?,
         Action::GradePreview { request, output } => {
             ensure!(
@@ -333,8 +340,12 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
             "recipe" => json!(schemars::schema_for!(refine::Recipe)),
             "solve" => json!(schemars::schema_for!(refine::Settings)),
+            "denoise" => json!(schemars::schema_for!(plate::Denoise)),
+            "regrain" => json!(schemars::schema_for!(plate::Regrain)),
             "grading" | "depth" => json!(schemars::schema_for!(grade::Grade)),
-            _ => anyhow::bail!("choose project, edits, solve, grading, depth or recipe"),
+            _ => anyhow::bail!(
+                "choose project, edits, solve, grading, depth, denoise, regrain or recipe"
+            ),
         },
         Action::Serve { project, port } => {
             viewer::serve(&project, port)?;

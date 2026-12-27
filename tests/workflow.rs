@@ -313,7 +313,7 @@ fn native_mcp_stdio_roundtrip() {
     assert!(dir.path().join("checked/matte.0002.png").is_file());
     // Exercise the same public stdio surface an agent uses. A moving texture
     // disappears at frame 5. The final frame must never acquire a guessed key.
-    let tool = |name| {
+    let tool = |name: &str| {
         tools
             .as_array()
             .unwrap()
@@ -323,6 +323,34 @@ fn native_mcp_stdio_roundtrip() {
     };
     assert!(tool("track")["inputSchema"]["properties"]["method"].is_object());
     assert!(tool("track_points")["inputSchema"]["properties"]["points"].is_object());
+    for (name, field, strength) in [("denoise", "clean_source", 0.75), ("regrain", "mask", 1.0)] {
+        let schema = cli(dir.path(), &["schema", name]);
+        let properties = &schema["properties"];
+        assert!(properties[field].is_object());
+        assert_eq!(properties["strength"]["default"], strength);
+        for method in [name.to_owned(), format!("submit_{name}")] {
+            assert_eq!(tool(&method)["inputSchema"]["properties"], *properties);
+        }
+    }
+    // Validate the flattened sequence arguments and rejection of extra fields
+    // without requiring a Python environment or decoding a source.
+    for (name, mut args) in [
+        (
+            "denoise",
+            json!({"domain":"graded","input_space":"Rec.709","method":"paired","clean_source":"clean.####.exr"}),
+        ),
+        ("regrain", json!({"residual":"residual.####.exr"})),
+    ] {
+        args["source"] = json!("plate.####.exr");
+        args["first"] = json!(1001);
+        args["last"] = json!(1002);
+        args["output"] = json!("../bad-output");
+        send(request(100, name, args.clone()));
+        assert!(read().to_string().contains("outside MCP root"));
+        args["action"] = json!("unexpected");
+        send(request(101, name, args));
+        assert!(read().to_string().contains("unknown field"));
+    }
     send(request(21, "trackers", json!({})));
     let capabilities = read()["result"]["structuredContent"].clone();
     assert_eq!(capabilities["native"], true);

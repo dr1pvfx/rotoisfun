@@ -16,7 +16,7 @@ use std::{
 
 #[derive(Args, Default)]
 pub struct Options {
-    /// Grading interpreter. Defaults to ROTOISFUN_GRADE_PYTHON or --ocio-python.
+    /// Grading and plate prep interpreter. Defaults to ROTOISFUN_GRADE_PYTHON or --ocio-python.
     #[arg(long, global = true)]
     grade_python: Option<PathBuf>,
     /// Trusted local grading models. See guide grading.
@@ -25,7 +25,7 @@ pub struct Options {
     /// Trusted local depth weights. Defaults to ROTOISFUN_DEPTH_MODELS or grade-models.
     #[arg(long, global = true)]
     depth_models: Option<PathBuf>,
-    /// Additional read-only source media root for MCP grading. Repeat for more volumes.
+    /// Additional read-only source media root for MCP grading and plate prep. Repeat for more volumes.
     #[arg(long, global = true)]
     grade_media: Vec<PathBuf>,
     /// Enable the live Resolve bridge for this MCP server. Link still requires apply=true.
@@ -353,6 +353,12 @@ pub(crate) fn bundle(script_dir: &Path) -> Result<()> {
             include_str!("../helpers/depth_temporal.py"),
         ),
         ("grade_prep.py", include_str!("../helpers/grade_prep.py")),
+        ("plate_prep.py", include_str!("../helpers/plate_prep.py")),
+        (
+            "plate_filter.py",
+            include_str!("../helpers/plate_filter.py"),
+        ),
+        ("plate_ai.py", include_str!("../helpers/plate_ai.py")),
         ("grade_exr.py", include_str!("../helpers/grade_exr.py")),
         (
             "grade_beauty.py",
@@ -374,12 +380,12 @@ pub(crate) fn interpreter() -> Option<&'static Path> {
     OPTIONS.get().and_then(|o| o.grade_python.as_deref())
 }
 
-fn runtime(script_dir: &Path) -> Result<Command> {
+fn runtime(script_dir: &Path, script: &str) -> Result<Command> {
     bundle(script_dir)?;
     let opts = options()?;
     let mut cmd = Command::new(opts.grade_python.as_deref().unwrap_or(ocio::python()));
     cmd.args(["-I", "-B"])
-        .arg(script_dir.join("grade_prep.py"))
+        .arg(script_dir.join(script))
         .env_remove("ROTOISFUN_ROOT")
         .env_remove("ROTOISFUN_OCIO_CONFIG")
         .env(
@@ -426,17 +432,7 @@ impl Grade {
                 || (self.first.is_none() && self.last.is_none() && self.fps.is_none()),
             "first, last and fps are only for a single source"
         );
-        ensure!(
-            self.dry_run || self.output.is_some(),
-            "use a new grading output directory"
-        );
-        if let Some(out) = &mut self.output {
-            *out = store::resolve(out)?;
-            ensure!(
-                !out.try_exists()? && !out.is_symlink(),
-                "choose a new grading output directory"
-            );
-        }
+        check_output(&mut self.output, self.dry_run, "grading")?;
         let doc = if self.current {
             Some(host(json!({"action":"inventory"}))?)
         } else if let Some(file) = &mut self.conform {
@@ -451,14 +447,44 @@ impl Grade {
         };
         let mut req = serde_json::to_value(self)?;
         req["inventory"] = json!(doc);
+        Worker::Grading.run(req, progress)
+    }
+}
+
+pub(crate) fn check_output(output: &mut Option<PathBuf>, dry_run: bool, kind: &str) -> Result<()> {
+    ensure!(
+        dry_run || output.is_some(),
+        "use a new {kind} output directory"
+    );
+    if let Some(out) = output {
+        *out = store::resolve(out)?;
+        ensure!(
+            !out.try_exists()? && !out.is_symlink(),
+            "choose a new {kind} output directory"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) enum Worker {
+    Grading,
+    Plate,
+}
+
+impl Worker {
+    pub(crate) fn run(self, req: Value, progress: Arc<Mutex<String>>) -> Result<Value> {
+        let (script, kind, guide) = match self {
+            Self::Grading => ("grade_prep.py", "grading", "grading"),
+            Self::Plate => ("plate_prep.py", "plate", "denoise"),
+        };
         let temp = tempfile::tempdir()?;
-        let mut cmd = runtime(temp.path())?;
+        let mut cmd = runtime(temp.path(), script)?;
         let mut proc = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .context("starting grading Python, see guide grading")?;
+            .with_context(|| format!("starting {kind} Python, see guide {guide}"))?;
         let written = serde_json::to_writer(proc.stdin.take().unwrap(), &req);
         let reader = BufReader::new(proc.stdout.take().unwrap());
         let mut result = None;
@@ -480,14 +506,14 @@ impl Grade {
         }
         let status = proc.wait()?;
         if let Some(message) = error {
-            bail!("grading prep: {message}");
+            bail!("{kind} prep: {message}");
         }
         ensure!(
             status.success(),
-            "grading process failed ({status}). Check --grade-python and local diagnostics"
+            "{kind} process failed ({status}). Check --grade-python and local diagnostics"
         );
         written?;
-        result.context("missing grading report")
+        result.with_context(|| format!("missing {kind} report"))
     }
 }
 

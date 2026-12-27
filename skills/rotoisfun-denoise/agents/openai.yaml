@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rotoisfun Plate Denoise"
+  short_description: "Degrain EXR plates and check the regrained comp"
+  default_prompt: "Use $rotoisfun-denoise to prepare this plate, review motion and fine edges, and verify an exact add-back."

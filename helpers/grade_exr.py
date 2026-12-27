@@ -194,7 +194,7 @@ def _write(path, fields, display, data, aspect, attrs, precision, compression, v
     spec.x, spec.y = x, y
     spec.full_x, spec.full_y, spec.full_width, spec.full_height = display
     spec.channelnames = names
-    spec.alpha_channel = 3
+    spec.alpha_channel = names.index("A") if "A" in names else -1
     has_depth = "Z" in fields
     formats = {name: oiio.FLOAT if name in _DEPTH_CHANNELS else spec.format for name in names}
     if has_depth:

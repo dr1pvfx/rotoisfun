@@ -756,7 +756,7 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, color, depth, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools
+    /// workflow, color, depth, denoise, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools
     section: Option<String>,
 }
 impl Run for Guide {
@@ -765,6 +765,7 @@ impl Run for Guide {
         let text = match section {
             "resolve" => include_str!("../docs/resolve.md"),
             "depth" => include_str!("../docs/depth.md"),
+            "denoise" => include_str!("../docs/denoise.md"),
             "grade-beauty" => include_str!("../docs/grade-beauty.md"),
             "grading" => include_str!("../docs/grading.md"),
             "color" => include_str!("../docs/color.md"),
@@ -781,7 +782,7 @@ impl Run for Guide {
             "surface" => include_str!("../docs/surface.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
             _ => bail!(
-                "choose workflow, color, depth, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools"
+                "choose workflow, color, depth, denoise, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools"
             ),
         };
         Ok(json!({"section":section,"markdown":text}))

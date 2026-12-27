@@ -10,6 +10,12 @@
     {"name":"sam2","use":"Bidirectional tracking with box, positive and negative points or seed mask. Supports corrective keyframes.","code":"https://github.com/facebookresearch/sam2","weights":"https://huggingface.co/facebook/sam2.1-hiera-large/tree/main","options":{"box":[10,20,80,150]}},
     {"name":"corridorkey2","use":"Green or blue screen matting","code":"https://github.com/nikopueringer/CorridorKey2.0","weights":"https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main","options":{}}
   ],
+  "denoise_methods": [
+    {"name":"paired","use":"Matching grain-on and clean_source grain-off renders. Use strength 1 for the exact clean."},
+    {"name":"temporal","use":"Default technical EXR filtering with motion rejection, spatial shrinkage and edge protection."},
+    {"name":"spatial","use":"Single-frame filtering for stills and unreliable motion."},
+    {"name":"neural","use":"Experimental FP32 PyTorch mixer. Fit per shot, train with matched clean_source, or reuse a local rotoisfun .safetensors checkpoint. CPU or unverified CUDA. Read guide denoise."}
+  ],
   "depth_models": [
     {"name":"metric-anything","use":"MetricAnything Student DepthMap at 1536 square. Supply calibrated focal pixels. CUDA untested.","code":"https://github.com/metric-anything/metric-anything/tree/main/models/student_depthmap","weights":"https://huggingface.co/yjh001/metricanything_student_depthmap/resolve/main/student_depthmap.pt"},
     {"name":"vda-small","use":"Metric Video Depth Anything Small. Buffered 32-frame video with overlap 10. No lens input.","code":"https://github.com/DepthAnything/Video-Depth-Anything","weights":"https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth"},

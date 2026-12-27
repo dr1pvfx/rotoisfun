@@ -4,6 +4,7 @@
 Set up https://github.com/dr1pvfx/rotoisfun for me from source. Reuse my
 checkout if present. Read skills/rotoisfun-dev/SKILL.md and skills/rotoisfun/SKILL.md.
 Build the locked release, check FFmpeg, and install the CLI and both skills.
+For technical plate prep also install skills/rotoisfun-denoise.
 If unknown, ask which shots folder and inference backend I prefer. Offer
 offline tools, a local model, my ComfyUI server, or a hosted matte API.
 For tracked selections offer SAM 2.1 or SAM 3. For fine edges, show me how
@@ -296,6 +297,22 @@ rotoisfun render hero.roto --format exr --source-rgba --exr-float --output deliv
 
 Specify the actual camera space when container labels are incomplete or misleading. For a picture EXR, `--source-rgba` reopens the original plate. The combined matte goes to `alpha.A` alongside the individual masks. Keep the source and proxy manifest online. Use 32-bit float for matching decoded float samples.
 
+## Denoise and regrain for VFX
+
+> $rotoisfun-denoise Prep this ACEScg shot for paint under grain. Compare a careful temporal pass and a shot-trained neural pass against our Neat render. Check the moving edge and the signed residual, then prove add-back on the unedited clean.
+
+Use [technical plate prep](docs/denoise.md) directly on HALF or FLOAT RGB(A) EXRs. This path keeps signed RGB at source resolution and outputs verified ZIP FLOAT clean and residual sequences. For Filmbox, use a matched grain-off render with `--method paired --clean-source 'off/p.####.exr' --strength 1`. The [research comparison](docs/denoise-research.md) covers controls, limitations and the RTX 6000 pilot. The optional neural method can [fit and reload custom FP32 checkpoints](docs/denoise.md#train-or-reuse-an-fp32-checkpoint) with or without a matched grain-off reference. No pretrained weights are needed.
+
+```sh
+rotoisfun denoise --source 'plate/p.####.exr' --domain linear --input-space ACEScg \
+  --first 1001 --last 1048 --method temporal --dry-run
+# After checking the profile, rerun with --output prep-v1 in place of --dry-run
+rotoisfun regrain --source 'prep-v1/clean/clean.####.exr' \
+  --residual 'prep-v1/residual/residual.####.exr' --first 1001 --last 1048 --output check-v1
+```
+
+[Artist skill](skills/rotoisfun-denoise/SKILL.md) · [Neural comparison and smoke tests](skills/rotoisfun-dev/SKILL.md#test-technical-denoise)
+
 ## Depth maps for grading and compositing
 
 > $rotoisfun Add depth to this shot. Keep the original RGBA, give me foreground, midground and background controls, and compare the raw and processed depth at the moving edges.
@@ -413,6 +430,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Automate a planned target | `solve` runs a material-specific recipe. Use `submit_solve` and `solve_status` for background work. See `guide solve` and `schema solve`. |
 | Compare versions | [`evidence`](docs/evidence.md) measures matched samples and checks four neighbors. [`review_gif`](docs/review-gif.md) exports moving crops and marked QC windows. |
 | Combine models | `fuse` writes a new matte, disagreement maps and a trimap. Use `guide fusion` to choose controls. |
+| Prepare EXRs under grain | Read `guide denoise`. Preflight `denoise` or `regrain` and use `submit_denoise` or `submit_regrain` with `solve_status`. |
 | Generate metric depth | `depth` reads local models or registered Z passes. Use `guide depth` for focal calibration, temporal filtering and distance masks. |
 | Prepare grading masks | `grade_prep` checks a conform. `submit_grade_prep` renders in the background. `grade_preview` shows named planes read from the EXR. |
 | Attach mattes to Resolve clips | `resolve` reads an inventory, checks a delivery or registers external mattes when `apply:true`. Start MCP with `--enable-resolve` for live access. |
@@ -427,6 +445,7 @@ From the checkout, link the skill and register the server. Replace the shot dire
 mkdir -p "$HOME/.codex/skills"
 ln -s "$PWD/skills/rotoisfun" "$HOME/.codex/skills/rotoisfun"
 ln -s "$PWD/skills/rotoisfun-dev" "$HOME/.codex/skills/rotoisfun-dev"
+ln -s "$PWD/skills/rotoisfun-denoise" "$HOME/.codex/skills/rotoisfun-denoise"
 codex mcp add rotoisfun -- "$(command -v rotoisfun)" mcp --root /absolute/path/to/shots
 ```
 

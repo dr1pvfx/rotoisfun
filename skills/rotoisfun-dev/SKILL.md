@@ -1,6 +1,6 @@
 ---
 name: rotoisfun-dev
-description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, metric depth, Resolve clip matte linking, grading EXRs, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
+description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, metric depth, Resolve clip matte linking, grading EXRs, technical denoise and regrain, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
 ---
 
 # Develop rotoisfun
@@ -40,6 +40,20 @@ Rebuild after editing the embedded helpers and host bridge. From the checkout, s
 ```
 
 The smoke test checks MCP discovery, EXR readback, linear coverage, OCIO RGB, trimming, job polling, preview, root restrictions and disabled host access. The host fixtures simulate Resolve. In a disposable live project, validate an offset trim first, apply the requested link, verify registration and repeat preflight to check idempotence. Inspect a real layer and key offset manually before claiming live compatibility. Never use a client project for an unsolicited test.
+
+## Test technical denoise
+
+Read `guide denoise` and the [research comparison](../../docs/denoise-research.md). Use a grading Python with NumPy, OpenImageIO, opencolorio and OpenCV. Install an appropriate PyTorch build for neural and `safetensors` for saving or loading a trained mixer. Rebuild the embedded worker after edits to `helpers/plate_*.py` or `helpers/grade_exr.py`. Check command schemas, the CLI and stdio MCP. Use the same interpreter for testing and as `--grade-python`.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p 'test_plate*.py'
+"$PY" -B skills/rotoisfun-dev/scripts/smoke_denoise.py --bin target/release/rotoisfun --checkpoint
+mkdir -p delivery
+"$PY" -B skills/rotoisfun-dev/scripts/denoise_benchmark.py --bin target/release/rotoisfun --output delivery/pilot > delivery/pilot.json
+"$PY" -B skills/rotoisfun-dev/scripts/denoise_review.py --pilot delivery/pilot --metrics delivery/pilot.json --output delivery/review.html
+```
+
+The smoke test with `--checkpoint` fits, saves and reloads a mixer through MCP, verifies equal clean pixels and rejects weights outside permitted roots. Use `--neural` instead to test fitting without safetensors. Without torch omit both flags from the smoke test and add `--skip-neural` to the benchmark. Both accept `--device cuda`. The optional review script requires all three methods. It generates an offline viewer with approximate 8-bit previews, and checks measured values against the float files. The benchmark generates synthetic HALF linear and graded cases with known reference, fast texture and a subpixel edge. It defaults to a specified flat patch. Compare `--auto-profile` in a fresh directory. External controls can use `--score delivery/pilot/linear --clean 'external/p.####.exr'`. Preserve native raster, sample space and frame numbers. Keep fixtures and results local. Scores have no bearing on production readiness without reviewing the target footage.
 
 ## Extend metric depth
 
