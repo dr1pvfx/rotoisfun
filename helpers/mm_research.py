@@ -155,13 +155,63 @@ def splats(recon, root, poses, factor, fps, proxy):
     variants.SetVariantSelection("splats")
     with variants.GetVariantEditContext():
         stage.OverridePrim("/Matchmove/Subject").GetReferences().AddReference("./subject.usdc")
-        if proxy:
-            stage.OverridePrim("/Matchmove/Geometry/actor_subject").SetActive(False)
+        for name in proxy:
+            stage.OverridePrim(f"/Matchmove/Geometry/{name}").SetActive(False)
     if proxy:
         variants.AddVariant("surface")
         variants.SetVariantSelection("surface")
     stage.GetRootLayer().Save()
     return {"count": count, "degree": 0, "default": variants.GetVariantSelection()}
+
+
+def subject_proxies(scene, root, actor, frames, depths, K, poses, emit):
+    """Keep the tracked surface where valid. Never bridge a rejected depth edge."""
+    info = scene["qc"]["actors"]["subject"]
+    if "mesh" not in info:
+        return []
+    proxies = [info["mesh"]]
+    # USD interpolates points but holds visibility. Collapsed hidden samples
+    # would shrink the visible mesh during the shutter before a rejection.
+    tracked = next(m for m in scene["meshes"] if m["name"] == info["mesh"])
+    last = tracked["visible"].index(True)
+    for i, visible in enumerate(tracked["visible"]):
+        if visible:
+            last = i
+        else:
+            tracked["samples"][i] = tracked["samples"][last]
+    info["single_frame_meshes"] = {}
+    info["uncovered_frames"] = []
+    # The rectified matte and Z already include each frame's own validity.
+    valid = np.ones_like(actor[0], dtype=bool)
+    for i in info["hidden_frames"]:
+        name = f"actor_subject_frame_{i:04d}"
+        mesh, _ = mm_scene._actor(
+            root,
+            name,
+            [actor[i]],
+            [frames[i]],
+            [depths[i]],
+            K,
+            poses[i : i + 1],
+            valid,
+            i,
+            0,
+            info["mesh_step"],
+            len(frames),
+            emit,
+            False,
+        )
+        if mesh is None:
+            info["uncovered_frames"].append(i)
+            continue
+        # The new topology is valid for this frame alone. Author stepped
+        # visibility and static points, with no interpolation across cuts.
+        mesh.pop("samples")
+        mesh["visible"] = [t == i for t in range(len(frames))]
+        scene["meshes"].append(mesh)
+        info["single_frame_meshes"][str(i)] = name
+        proxies.append(name)
+    return proxies
 
 
 def write_depth(path, z, scale):
@@ -275,6 +325,8 @@ def reconstruct(cache, root, req, emit):
         valid=support,
         animated_gate=True,
     )
+    if full:
+        proxy = subject_proxies(scene, root, actor, frames, depths, K, poses, emit)
     exports = mm_export.export(
         root,
         poses,
@@ -292,7 +344,6 @@ def reconstruct(cache, root, req, emit):
     exports["files"]["depth"] = "depth/depth.####.exr"
     if full:
         emit("Writing animated Gaussian subject")
-        proxy = "mesh" in scene["qc"]["actors"]["subject"]
         scene["qc"]["splats"] = splats(cache / "recon", root, poses, factor, fps, proxy)
         exports["files"].update(splats="subject.usdc", projection="projection.usda")
     solution = {

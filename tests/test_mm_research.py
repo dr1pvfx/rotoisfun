@@ -107,6 +107,8 @@ class Scene(unittest.TestCase):
         (self.pre / "masks").mkdir()
         points = np.zeros((3, 3, 64, 96), np.float32)
         points[:, 2] = 3
+        # A depth edge breaks the tracked topology on the last frame only.
+        points[2, 2, :, :40] = 1
         np.savez(self.pre / "pointmaps.npz", pointmaps=points)
         np.savez(self.pre / "scene.npz", cam_c2w=self.poses)
         sample = {"translation": [1, 2, 3], "scale": [1], "rotation_wxyz": [1, 0, 0, 0]}
@@ -154,7 +156,20 @@ class Scene(unittest.TestCase):
         proxy = UsdGeom.Mesh.Get(stage, "/Matchmove/Geometry/actor_subject")
         self.assertTrue(proxy)
         self.assertAlmostEqual(proxy.GetPointsAttr().Get(1)[0][2], -6)
+        patch_path = "/Matchmove/Geometry/actor_subject_frame_0002"
+        patch = UsdGeom.Mesh.Get(stage, patch_path)
+        self.assertTrue(patch)
+        self.assertEqual(proxy.ComputeVisibility(1.5), "inherited")
+        np.testing.assert_array_equal(proxy.GetPointsAttr().Get(1.5), proxy.GetPointsAttr().Get(1))
+        self.assertEqual(proxy.ComputeVisibility(2), "invisible")
+        self.assertEqual(patch.ComputeVisibility(2), "inherited")
+        self.assertEqual(patch.ComputeVisibility(1), "invisible")
+        self.assertEqual(patch.ComputeVisibility(0), "invisible")
+        coords = np.asarray(patch.GetPointsAttr().Get(2))
+        triangles = np.asarray(patch.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+        np.testing.assert_allclose(np.ptp(coords[triangles, 2], axis=1), 0)
         self.assertTrue(which.SetVariantSelection("splats"))
+        self.assertFalse(stage.GetPrimAtPath(patch_path).IsActive())
         cloud = UsdVol.ParticleField3DGaussianSplat.Get(stage, "/Matchmove/Subject")
         self.assertTrue(cloud)
         self.assertFalse(stage.GetPrimAtPath("/Matchmove/Geometry/actor_subject").IsActive())
