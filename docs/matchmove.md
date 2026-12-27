@@ -17,6 +17,63 @@ target/release/rotoisfun --grade-python "$PWD/.venv/bin/python" \
 
 Omit `--blender` unless writing native Blender or Alembic files. On Windows use the environment's `Scripts/python.exe`. Configure additional read-only plate directories with `--grade-media`, the local model bank with `--depth-models`, and the show color config with `--ocio-config`. Executables are trusted startup settings. The MCP client can request file formats and registered models. It cannot provide a program or script to execute.
 
+## Movie to USD and MaterialX
+
+For one continuous, constant-rate SDR shot with a moving camera and static detail, run
+
+```sh
+rotoisfun --grade-python "$PY" video-scene --source take.mov --output set-v001
+```
+
+Open `set-v001/scene.usda` and keep the directory together. The default uses the ordinary matchmove solver with no neural weights. Give it a measured `--baseline-m` if you have one. Use `--frames 12` to pilot the first twelve frames. For lens calibration, EXRs, roto channels, measured depth or managed color, use the full `matchmove` command with `--format materialx` or MCP `formats: ["materialx"]`. This format includes USD. Combine it with other formats as needed. Plain `usd` keeps the original behavior. A camera without supported textured geometry cannot produce a MaterialX export.
+
+Every textured surface has an embedded MaterialX Standard Surface and a USD Preview Surface fallback. The separate `looks.mtlx` document has matching material assignments and relative texture paths. The graph samples the mesh's `st` coordinates, reads color as sRGB and extracts opacity from alpha. The projection includes the original lighting. Emission starts at 1, base and specular at 0. For a relighting test reduce emission and raise base. Review highlights and shadows before using that color as albedo. A single plate does not determine physical roughness, metallic, transmission or an independent light rig.
+
+### Research only — learned scenes and moving subjects
+
+The optional [4DAnything](https://4danything.github.io/) integration is **research only**. Review the [code and checkpoint requirements](https://github.com/nathalie000/4DAnything), [SAM license](https://huggingface.co/facebook/sam-3d-objects), [VGGT-Omega noncommercial research license](https://huggingface.co/facebook/VGGT-Omega) and each additional model's terms before use. No models are bundled. These options run from the local CLI only. Never select an untrusted executable, model checkout or cache.
+
+Use the authors' Linux CUDA environment, including their editable package and submodule, with the grading packages above. The tested upstream revision is `991f843e801118d13b226ad2b7a6b761d79027e9`. Prepare the official checkpoints, object-scale workspace, DINOv2 ViT-L/14 with registers and the cached VGGT-Omega 1B 512 checkpoint. Install `usd-core==26.11` in the exporting interpreter for native Gaussian splats. On Rocky 9 the prebuilt PyTorch3D wheel required newer glibc. A local build of v0.7.9 provided the required transforms. If PyTorch3D lacks CUDA support for nearest neighbors, the decoder falls back to an exact, chunked distance search in PyTorch on the GPU. Use a short clip first. The authors specify 24 GB of GPU memory for 32 frames. Other GPU users and scene complexity affect the actual limit.
+
+```sh
+rotoisfun --grade-python "$GPU_PY" video-scene --source take.mp4 --frames 10 \
+  --backend 4danything --model "$A4D" --masks car-masks --output car-v001
+```
+
+Use one subject per run. Supply exactly one binary mask per selected frame in filename order. For automatic segmentation prepare SAM 2.1 Hiera Large and BiRefNet in advance, or use `--prompt dog` with SAM 2.1 and Grounding DINO Base. The Hugging Face loader runs offline. Other upstream loaders may fetch uncached dependencies. Start with supplied masks for repeatability. Feature extraction processes one image at a time to reduce memory use. Completed encoders and shape networks move to CPU before appearance inference. Cross-frame inference still sees the entire sequence.
+
+- `4danything` uses VGGT-Omega to recover the scene cameras and depth. The [paper's object model](https://arxiv.org/html/2612.02443v1) predicts canonical appearance, deformation and placement in camera space. The exporter composes these transforms into the first camera's world, retaining all Gaussian centers, orientations, scales, opacity and degree-zero appearance in `subject.usdc`. Choose the `subject` variant on `/Matchmove`. The textured `surface` proxy is the default when supported. Select `splats` in a compatible renderer for the learned object. Look for hidden proxy frames in `report.json`. Inspect the clean plate, coverage and unresolved holes.
+- `vggt-omega` runs only the camera and depth stage from that installation. `vggt` uses a separate editable [VGGT](https://github.com/facebookresearch/vggt) installation and `--model /path/to/model.safetensors` from [VGGT-1B](https://huggingface.co/facebook/VGGT-1B). Both are research-only paths here. Without a holdout, moving pixels can contaminate the static projection.
+- Learned inputs use OpenCV SDR decoding, square-pixel frames up to 854 pixels on the long edge and aspect ratios between 1:2 and 2:1. Select 2–64 frames without cuts. Timing starts at zero. Use the ordinary solver for log footage, anamorphic distortion and calibrated lenses. Estimated intrinsics are resampled into a fixed square-pixel gate. The animated EXR pull maps encode that change of gate. The saved lens profile uses squeeze for the ratio of estimated focal lengths. It makes no claim about the physical lens.
+- `depth/depth.####.exr` stores rectified camera-axis float Z, zero for unsupported samples. `solution.json` records scale. Without an endpoint measurement all positions and depths use relative units. Supplying `--baseline-m` scales translations, meshes, splats and Z together. Even with that constraint predicted depth is approximate.
+- For separate inference and export, run `"$GPU_PY" helpers/mm_infer.py` with the same source, model and backend options and a fresh cache output. Transfer the cache intact. Run `rotoisfun --grade-python "$PY" video-scene --backend cache --source cache-dir --output scene-v001`. For an original unstrided 4DAnything clip directory supply `--fps` explicitly. A combined learned run retains the model output under `cache/`. It contains input frames, masks when applicable, and large intermediate files. Keep those private.
+
+### Research camera comparison
+
+The [comparison script](../skills/rotoisfun-dev/scripts/benchmark_video_scene.py) takes every third frame of the pinned 70-pair TUM office sample. The 24 selected 640 × 480 frames span the same 35.097 cm endpoint displacement. It checks every learned cache against the decoded RGB pixels before scoring. The truth is the optical camera interpolated from motion capture. Each trajectory is anchored at the first pose. All monocular methods get the same endpoint distance. Sensor Z sets its own scale. The full trajectory is never fitted to truth.
+
+| Method | Center RMS, mm | Rotation RMS, degrees | Maximum center error, mm |
+| --- | ---: | ---: | ---: |
+| Matchmove, automatic lens | 7.46 | 0.657 | 14.43 |
+| Matchmove, calibrated | 7.58 | 0.212 | 16.52 |
+| Matchmove, calibrated + sensor Z | 5.82 | 0.145 | 9.16 |
+| VGGT-1B | 6.06 | 0.224 | 10.16 |
+| 4DAnything camera stage, VGGT-Omega 1B 512 | 4.11 | 0.093 | 8.59 |
+
+This is a local integration check on one short indoor sequence. It measures camera motion only. It cannot rank object deformation, material accuracy or unseen surfaces. The 512 checkpoint is the authors' inference choice. Use the separate reproduction checkpoint for formal model comparisons. On an RTX 3090 the VGGT and Omega inference runs took 19.1 and 34.8 seconds including load, decode and cache writing. The ordinary Mac workers took about 0.8–1.4 seconds including export. The hardware and timing boundaries differ.
+
+The result reversed on the synthetic moving-car dolly from the matchmove smoke test. Both solvers received the same ten 512 × 320 RGB frames from the 4DAnything precompute directory, with a measured 45 cm baseline. The true motion is 5 cm along X per frame without rotation. Automatic matchmove measured 0.26 mm and 0.007 degrees RMS. The 4DAnything camera stage measured 92.61 mm and 0.411 degrees. The foreground mask was used for object reconstruction only. Keep the classical solver as the default.
+
+```sh
+BENCH=skills/rotoisfun-dev/scripts/benchmark_video_scene.py
+"$PY" "$BENCH" prepare office.bag pilot
+"$GPU_PY" helpers/mm_infer.py --source pilot/office.mkv --output omega --backend vggt-omega --model "$A4D"
+"$GPU_PY" helpers/mm_infer.py --source pilot/office.mkv --output vggt --backend vggt --model "$VGGT"
+"$PY" "$BENCH" score pilot --bin "$BIN" --cache omega --cache vggt
+```
+
+Read `pilot/comparison/scores.json` beside all five scene directories.
+
 ## Pick the inputs
 
 1. **Split at cuts, speed changes or optical discontinuities.** Use original frames with constant timing, no post stabilization, burns or animated crops. Confirm left/right eye, squeeze, filmback, focal length, lens grid, filter stack, focus and timecode. Inspect the first, middle and last frames. Track a fixed Rec.709 SDR view, with `input_space` for log or scene-linear media, or `display_ready` for finished SDR. Use `guide color` when tags are ambiguous.

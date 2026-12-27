@@ -147,7 +147,7 @@ impl Grid {
                     }
                 }
                 cells.push(points.len());
-                if count > 0 {
+                if let Some(count) = std::num::NonZeroUsize::new(count) {
                     points.push([(sx / count) as f32 + 0.5, (sy / count) as f32 + 0.5]);
                 }
             }

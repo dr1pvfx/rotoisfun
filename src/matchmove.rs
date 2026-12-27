@@ -133,7 +133,7 @@ pub struct Matchmove {
     #[arg(long)]
     #[serde(default)]
     no_refine: bool,
-    /// Comma separated list for CLI or string array for MCP. usd,obj,nk,blender,houdini,blend,abc.
+    /// Comma separated list for CLI or string array for MCP. usd,materialx,obj,nk,blender,houdini,blend,abc.
     #[arg(long = "format", value_delimiter = ',')]
     #[serde(default)]
     formats: Vec<String>,
@@ -168,18 +168,14 @@ impl Matchmove {
         } else {
             ensure!(self.dry_run, "supply a fresh output directory");
         }
+        ensure!(
+            self.baseline_m.is_none_or(|v| v.is_finite() && v > 0.0)
+                && self.fps.is_none_or(|v| v.is_finite() && v > 0.0),
+            "baseline and frame rate must be finite and positive"
+        );
         let temp = tempfile::tempdir()?;
         let base = temp.path();
-        for (name, src) in [
-            ("matchmove.py", include_str!("../helpers/matchmove.py")),
-            ("mm_lens.py", include_str!("../helpers/mm_lens.py")),
-            ("mm_camera.py", include_str!("../helpers/mm_camera.py")),
-            ("mm_scene.py", include_str!("../helpers/mm_scene.py")),
-            ("mm_export.py", include_str!("../helpers/mm_export.py")),
-            ("mm_blender.py", include_str!("../helpers/mm_blender.py")),
-        ] {
-            fs::write(base.join(name), src)?;
-        }
+        write_bundle(base)?;
         let mut req = serde_json::to_value(&self)?;
         if let Some(path) = &self.project {
             let p = store::load(path)?;
@@ -226,5 +222,105 @@ impl Matchmove {
             );
         }
         grade::Worker::Matchmove.run_in(base, &req, progress)
+    }
+}
+
+fn write_bundle(base: &std::path::Path) -> Result<()> {
+    for (name, src) in [
+        ("matchmove.py", include_str!("../helpers/matchmove.py")),
+        ("mm_lens.py", include_str!("../helpers/mm_lens.py")),
+        ("mm_camera.py", include_str!("../helpers/mm_camera.py")),
+        ("mm_scene.py", include_str!("../helpers/mm_scene.py")),
+        ("mm_export.py", include_str!("../helpers/mm_export.py")),
+        (
+            "mm_materialx.py",
+            include_str!("../helpers/mm_materialx.py"),
+        ),
+        ("mm_blender.py", include_str!("../helpers/mm_blender.py")),
+    ] {
+        fs::write(base.join(name), src)?;
+    }
+    Ok(())
+}
+
+/// Research code and checkpoints are selected locally by the operator. This
+/// request is deliberately absent from the MCP schemas and job queue.
+#[derive(Debug, Args, Serialize)]
+pub struct VideoScene {
+    /// Uncut, display-ready SDR movie, or the clip directory for cache.
+    #[arg(long)]
+    source: PathBuf,
+    /// New directory for the portable scene and evidence.
+    #[arg(long)]
+    output: PathBuf,
+    /// Use the regular solver, an offline research model, or a saved research run.
+    #[arg(long, default_value="matchmove", value_parser=["matchmove","4danything","vggt","vggt-omega","cache"])]
+    backend: String,
+    /// Trusted 4DAnything checkout or VGGT-1B safetensors file.
+    #[arg(long)]
+    model: Option<PathBuf>,
+    /// Take the first N frames. Never subsample a moving object silently.
+    #[arg(long)]
+    frames: Option<u32>,
+    /// Object description for 4DAnything. Requires cached segmentation models.
+    #[arg(long, conflicts_with = "masks")]
+    prompt: Option<String>,
+    /// Ordered folder of binary actor masks for 4DAnything.
+    #[arg(long)]
+    masks: Option<PathBuf>,
+    /// Rate for an upstream cache without timing metadata.
+    #[arg(long)]
+    fps: Option<f64>,
+    /// Measured displacement between first and last camera centers.
+    #[arg(long)]
+    baseline_m: Option<f64>,
+    /// Projection grid spacing in pixels.
+    #[arg(long)]
+    mesh_step: Option<u32>,
+}
+
+impl Run for VideoScene {
+    fn run(self) -> Result<Value> {
+        ensure!(
+            !self.output.try_exists()? && !self.output.is_symlink(),
+            "choose a new video scene output directory"
+        );
+        ensure!(
+            self.frames.is_none_or(|f| f >= 2),
+            "need at least two frames"
+        );
+        ensure!(
+            self.baseline_m.is_none_or(|v| v.is_finite() && v > 0.0)
+                && self.fps.is_none_or(|v| v.is_finite() && v > 0.0),
+            "baseline and frame rate must be finite and positive"
+        );
+        let temp = tempfile::tempdir()?;
+        let base = temp.path();
+        write_bundle(base)?;
+        let mut req = serde_json::to_value(&self)?;
+        if self.backend == "matchmove" {
+            ensure!(
+                self.model.is_none() && self.prompt.is_none() && self.masks.is_none(),
+                "model, prompt and masks are research backend options"
+            );
+            req["last"] = json!(self.frames.map(|n| n - 1));
+            req["display_ready"] = json!(true);
+            req["formats"] = json!(["materialx"]);
+        } else {
+            fs::write(
+                base.join("mm_research.py"),
+                include_str!("../helpers/mm_research.py"),
+            )?;
+            fs::write(
+                base.join("mm_infer.py"),
+                include_str!("../helpers/mm_infer.py"),
+            )?;
+            fs::write(
+                base.join("mm_decode_4d.py"),
+                include_str!("../helpers/mm_decode_4d.py"),
+            )?;
+            req["research"] = json!(true);
+        }
+        grade::Worker::Matchmove.run_in(base, &req, Arc::default())
     }
 }
