@@ -69,7 +69,7 @@ For MCP, start the server with `rotoisfun --register "vitmatte=$solver/run" mcp 
 
 ## Verification
 
-Run `python3 -B -m unittest discover -s tests -p test_vitmatte.py` with NumPy, OpenCV and Pillow. The tests use a stand-in predictor to check mask precision, frame numbering, model padding, path restrictions and failure cleanup. A separate local integration run exercised both movie and sequence input with Transformers 5.27.1, PyTorch 2.12.1 and a small randomly initialized ViTMatte network. These checks cover the interface. Evaluate the selected trained checkpoint on representative footage before production.
+Run `python3 -B -m unittest discover -s tests -p test_vitmatte.py` with NumPy, OpenCV and Pillow. The tests use a stand-in predictor to check mask precision, frame numbering, model padding, path restrictions and failure cleanup. A separate local integration run exercised both movie and sequence input with Transformers 5.27.1, PyTorch 2.12.1 and a small randomly initialized ViTMatte network. These checks cover the interface. Evaluate the selected trained checkpoint on representative research footage.
 
 We also ran the [pretrained Composition-1k small checkpoint](https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/6a58ad7646403c1df626fbd746900aec7361ea1d) on frames 1052–1054 of the [daylight portrait](fusion.md). All 3,831,960 known trimap samples remained exact. The three output mattes matched the native PNG16 renders pixel for pixel. On Apple silicon a two-thread CPU run took about 90 seconds including startup and peaked at 6.28 GB of resident memory. This checks a short, full-resolution interval. It does not show stability over an entire shot.
 

@@ -65,7 +65,7 @@ Use an independently estimated mask and the original raw Z. SAM 2.1 Tiny ran wit
 
 The same mask-to-Z experiment increased average boundary error for **all six** models. The evaluator pulls log Z toward local interior or exterior core estimates with a linear six-pixel taper, excluding unrelated depths. It scores all 113,478 valid sensor pixels in the edge bands. Sensor holes near occlusions can bias these results. Learned approaches like [layered mask-guided refinement](https://arxiv.org/abs/2206.03048) and [mask-guided video depth](https://journal.bit.edu.cn/jbit/en/article/doi/10.15918/j.jbit1004-0579.2024.092) use different methods. [BED-SAM2](https://arxiv.org/abs/2605.24893) integrates geometric cues into the segmentation network. None of those trained systems was run here.
 
-The production option `depth_hint` therefore **measures the original mask and writes two independent review layers**. It never corrects the Z or alpha in place. Compare `depth_candidate.A` to the input, inspect `depth_disagree.A` and use accepted corrections for tracking or trimap refinement. The proposal is a per-frame binary estimate. Check for chatter on thin edges and retain the original coverage.
+The `depth_hint` option therefore **measures the original mask and writes two independent review layers**. It never corrects the Z or alpha in place. Compare `depth_candidate.A` to the input, inspect `depth_disagree.A` and use accepted corrections for tracking or trimap refinement. The proposal is a per-frame binary estimate. Check for chatter on thin edges and retain the original coverage.
 
 ## What higher resolution changed
 

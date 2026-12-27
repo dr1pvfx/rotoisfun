@@ -23,6 +23,51 @@ fn cli(root: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
+fn model_catalog_scopes_research_and_links_weights_only_on_hugging_face() {
+    let dir = tempdir().unwrap();
+    let catalog = cli(dir.path(), &["models"]);
+    assert_eq!(catalog["research_only"], true);
+    assert!(
+        catalog["license_notice"]
+            .as_str()
+            .unwrap()
+            .contains("noncommercial research")
+    );
+    for rows in catalog
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(Value::as_array)
+    {
+        for row in rows {
+            for field in ["weights", "safetensors", "fov", "landmarks"] {
+                if let Some(value) = row.get(field) {
+                    let url = reqwest::Url::parse(value.as_str().unwrap()).unwrap();
+                    assert_eq!(url.scheme(), "https");
+                    assert_eq!(url.host_str(), Some("huggingface.co"));
+                }
+            }
+        }
+    }
+    let scenes = catalog["video_scene_models"].as_array().unwrap();
+    for (name, owner) in [
+        ("4danything", "ncc2/4DAnything"),
+        ("vggt-omega", "facebook/VGGT-Omega"),
+        ("sam-3d-objects", "facebook/sam-3d-objects"),
+    ] {
+        let model = scenes.iter().find(|row| row["name"] == name).unwrap();
+        let card = format!("https://huggingface.co/{owner}");
+        assert_eq!(model["weights"], card);
+        assert!(
+            model["license"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{card}/"))
+        );
+    }
+}
+
+#[test]
 fn keyed_curves_roundtrip_and_atomic_conflict() {
     let temp = tempdir().unwrap();
     let dir = temp.path();
@@ -224,7 +269,14 @@ fn native_mcp_stdio_roundtrip() {
     send(
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"integration","version":"1"}}}),
     );
-    assert_eq!(read()["result"]["serverInfo"]["name"], "rotoisfun");
+    let init = read();
+    assert_eq!(init["result"]["serverInfo"]["name"], "rotoisfun");
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("noncommercial research only")
+    );
     send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     send(json!({"jsonrpc":"2.0","method":"tools/list","id":2}));
     let tools = read()["result"]["tools"].clone();

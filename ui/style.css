@@ -177,6 +177,7 @@ input[type=range] { appearance: auto; flex: 1; padding: 0; height: 4px; accent-c
 .key-actions button { background: var(--raised); flex: 1; border: 1px solid #ffffff05 }
 #keyState { color: var(--accent) }
 footer { border-top: 1px solid var(--line); font-size: 11px; gap: 12px }
+.research { flex-shrink: 0; color: var(--accent); font-weight: 600 }
 #revision, #xy { flex-shrink: 0 }
 #toast {
   position: fixed;

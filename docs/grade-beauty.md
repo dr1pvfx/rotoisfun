@@ -12,13 +12,13 @@ PY="$HOME/roto-grade/bin/python"
 "$PY" -m pip install numpy OpenImageIO opencolorio mediapipe opencv-contrib-python onnxruntime
 ```
 
-Save approved downloads under a trusted, absolute model directory outside the shot tree. Check each supplier's terms for your work. The app does not fetch models or send frames to a provider.
+Place authorized local checkpoints under a trusted, absolute model directory outside the shot tree. Check each supplier's terms for your work. The app does not fetch models or send frames to a provider.
 
 | Filename under `--grade-models` | Purpose | Optional absolute override |
 | --- | --- | --- |
-| [selfie.tflite](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite) | [MediaPipe Selfie Multiclass](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter#models) for both presets | `ROTOISFUN_SELFIE_MODEL` |
-| [face_landmarker.task](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) | [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) for `beauty` | `ROTOISFUN_FACE_MODEL` |
-| [rvm.onnx](https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx) | Optional [RVM MobileNetV3 FP32](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0) for fine alpha and temporal state | `ROTOISFUN_RVM_MODEL` |
+| `selfie.tflite` | MediaPipe Selfie Multiclass 256 × 256 FP32 for both presets | `ROTOISFUN_SELFIE_MODEL` |
+| `face_landmarker.task` | MediaPipe Face Landmarker FP16 for `beauty` | `ROTOISFUN_FACE_MODEL` |
+| `rvm.onnx` | Optional [RVM MobileNetV3 FP32](rvm.md) for fine alpha and temporal state | `ROTOISFUN_RVM_MODEL` |
 
 For a local check from the checkout, set the directory and run the tests.
 
