@@ -27,6 +27,10 @@ For managed sequences read `guide color` or `docs/color.md`. Install OpenImageIO
 4. Use the user's preferred backend. If the choice is unknown, complete the offline build first and offer the relevant options. Ask only for missing decisions such as a workflow, provider or permitted shot directory. Keep credentials in the user's secret store. Never ask for tokens in chat.
 5. Follow [client setup](references/client.md) to connect the requested agent and verify discovery from that client. For a CLI-only install, use the exact tested executable. If a separate PATH install is wanted, `cargo install --locked --path .` builds an independent copy. Check existing installations first and verify the resulting path with the same smoke test.
 
+## Size and test the worker
+
+Read `guide hardware` or the [hardware guide](../../docs/hardware.md) before assigning a device, changing precision or running multiple jobs. Check the actual Python environment and worker permissions. Run the synthetic checks for the requested operations and time a representative continuous range locally. Use the [offline planner](scripts/hardware_plan.py) with measured times and bytes. Estimate optional passes separately. Report peak memory, output space and any unresolved quality checks.
+
 ## Set up and validate matchmove
 
 Read `guide matchmove` or [the tracking and export guide](../../docs/matchmove.md). Install NumPy, OpenCV, SciPy, OpenImageIO and OpenColorIO in the grading interpreter. Check imports under `python -I`. Only the operator sets `--blender` or `ROTOISFUN_BLENDER`. Keep checkpoints, DCC installations, ROS bags and generated deliveries outside git. Verify on local synthetic data before opening client plates.

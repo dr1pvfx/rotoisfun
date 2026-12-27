@@ -41,7 +41,7 @@ async fn call(p: impl Run + Send + 'static) -> CallToolResult {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Read the embedded workflow, color, depth, matchmove, hdri, denoise, grading, grade-beauty, resolve, shot-planning, solve, evidence, review-gif, tracking, matte-qc, fusion, refinement, surface, tools or practice section for agent recipes, motion, edges and blur."
+        description = "Read the embedded workflow, hardware, color, depth, matchmove, hdri, denoise, grading, grade-beauty, resolve, shot-planning, solve, evidence, review-gif, tracking, matte-qc, fusion, refinement, surface, tools or practice section for agent recipes, motion, edges and blur."
     )]
     async fn guide(&self, Parameters(p): Parameters<Guide>) -> CallToolResult {
         call(p).await
