@@ -410,7 +410,7 @@ def integer(value, label):
 
 
 class Shot:
-    def __init__(self, base, shot, fps, req, cfg, index, available):
+    def __init__(self, base, shot, fps, req, cfg, index, available, *, tracking=False):
         import grade_exr
         import ocio_plate
         import model_color
@@ -520,7 +520,7 @@ class Shot:
         self.depth = (
             depth_job.Plan(base, self, depth_opts) if depth_opts or self.preset == "depth" else None
         )
-        self.auto = self.beauty or bool(self.depth and (not self.depth.external or self.depth.strength))
+        self.auto = tracking or self.beauty or bool(self.depth and (not self.depth.external or self.depth.strength))
         self.ready = (not self.beauty or available[self.preset]) and not (
             self.depth and self.depth.missing
         )
@@ -564,7 +564,7 @@ class Shot:
             )
         self.names = req["channels"] or names
         require(
-            0 < len(self.names) <= 64
+            (tracking or self.names) and len(self.names) <= 64
             and len(set(self.names)) == len(self.names)
             and all(k in names for k in self.names),
             "Unknown, repeated or missing mask channels",

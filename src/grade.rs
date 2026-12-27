@@ -16,6 +16,9 @@ use std::{
 
 #[derive(Args, Default)]
 pub struct Options {
+    /// Trusted Blender executable for native matchmove .blend and .abc export.
+    #[arg(long, global = true)]
+    blender: Option<PathBuf>,
     /// Grading interpreter. Defaults to ROTOISFUN_GRADE_PYTHON or --ocio-python.
     #[arg(long, global = true)]
     grade_python: Option<PathBuf>,
@@ -37,6 +40,13 @@ pub struct Options {
 }
 static OPTIONS: OnceLock<Options> = OnceLock::new();
 pub fn register(mut opts: Options) -> Result<()> {
+    if opts.blender.is_none() {
+        opts.blender = std::env::var_os("ROTOISFUN_BLENDER").map(PathBuf::from);
+    }
+    if let Some(bin) = &mut opts.blender {
+        *bin = bin.canonicalize().context("locating Blender executable")?;
+        ensure!(bin.is_file(), "expected Blender executable");
+    }
     if opts.grade_python.is_none() {
         opts.grade_python = std::env::var_os("ROTOISFUN_GRADE_PYTHON").map(PathBuf::from);
     }
@@ -374,12 +384,12 @@ pub(crate) fn interpreter() -> Option<&'static Path> {
     OPTIONS.get().and_then(|o| o.grade_python.as_deref())
 }
 
-fn runtime(script_dir: &Path) -> Result<Command> {
+pub(crate) fn runtime(script_dir: &Path, worker: &str) -> Result<Command> {
     bundle(script_dir)?;
     let opts = options()?;
     let mut cmd = Command::new(opts.grade_python.as_deref().unwrap_or(ocio::python()));
     cmd.args(["-I", "-B"])
-        .arg(script_dir.join("grade_prep.py"))
+        .arg(script_dir.join(worker))
         .env_remove("ROTOISFUN_ROOT")
         .env_remove("ROTOISFUN_OCIO_CONFIG")
         .env(
@@ -397,6 +407,10 @@ fn runtime(script_dir: &Path) -> Result<Command> {
     }
     if let Some(p) = &opts.depth_models {
         cmd.env("ROTOISFUN_DEPTH_MODELS", p);
+    }
+    cmd.env_remove("ROTOISFUN_BLENDER");
+    if let Some(p) = &opts.blender {
+        cmd.env("ROTOISFUN_BLENDER", p);
     }
     Ok(cmd)
 }
@@ -452,43 +466,55 @@ impl Grade {
         let mut req = serde_json::to_value(self)?;
         req["inventory"] = json!(doc);
         let temp = tempfile::tempdir()?;
-        let mut cmd = runtime(temp.path())?;
-        let mut proc = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .context("starting grading Python, see guide grading")?;
-        let written = serde_json::to_writer(proc.stdin.take().unwrap(), &req);
-        let reader = BufReader::new(proc.stdout.take().unwrap());
-        let mut result = None;
-        let mut error = None;
-        for line in reader.lines() {
-            let line = line?;
-            if let Some(body) = line.strip_prefix("RIF:") {
-                let item: Value = serde_json::from_str(body)?;
-                if let Some(stage) = item["stage"].as_str() {
-                    *progress.lock().unwrap() = stage.to_owned();
-                }
-                if let Some(reason) = item["error"].as_str() {
-                    error = Some(reason.to_owned());
-                }
-                if let Some(summary) = item.get("result") {
-                    result = Some(summary.clone());
-                }
+        run_worker(
+            runtime(temp.path(), "grade_prep.py")?,
+            &req,
+            progress,
+            "grading prep",
+        )
+    }
+}
+pub(crate) fn run_worker(
+    mut cmd: Command,
+    req: &Value,
+    progress: Arc<Mutex<String>>,
+    task: &str,
+) -> Result<Value> {
+    let mut proc = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .context("starting worker Python, check --grade-python")?;
+    let written = serde_json::to_writer(proc.stdin.take().unwrap(), &req);
+    let reader = BufReader::new(proc.stdout.take().unwrap());
+    let mut result = None;
+    let mut error = None;
+    for line in reader.lines() {
+        let line = line?;
+        if let Some(body) = line.strip_prefix("RIF:") {
+            let item: Value = serde_json::from_str(body)?;
+            if let Some(stage) = item["stage"].as_str() {
+                *progress.lock().unwrap() = stage.to_owned();
+            }
+            if let Some(reason) = item["error"].as_str() {
+                error = Some(reason.to_owned());
+            }
+            if let Some(summary) = item.get("result") {
+                result = Some(summary.clone());
             }
         }
-        let status = proc.wait()?;
-        if let Some(message) = error {
-            bail!("grading prep: {message}");
-        }
-        ensure!(
-            status.success(),
-            "grading process failed ({status}). Check --grade-python and local diagnostics"
-        );
-        written?;
-        result.context("missing grading report")
     }
+    let status = proc.wait()?;
+    if let Some(message) = error {
+        bail!("{task}: {message}");
+    }
+    ensure!(
+        status.success(),
+        "{task} process failed ({status}). Check --grade-python and local diagnostics"
+    );
+    written?;
+    result.with_context(|| format!("missing {task} report"))
 }
 
 mod preview;

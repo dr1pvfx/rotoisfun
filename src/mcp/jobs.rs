@@ -21,7 +21,7 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Status {
-    /// Opaque ID returned by submit_solve or submit_grade_prep in this server session.
+    /// Opaque ID returned by submit_solve, submit_matchmove or submit_grade_prep in this server session.
     pub job: String,
 }
 
@@ -64,6 +64,10 @@ fn diagnosis(error: &anyhow::Error) -> &'static str {
         (
             "grading prep:",
             "Grading failed. Check this shot with grade_prep dry_run=true, inspect its media, models and color settings, then check local diagnostics.",
+        ),
+        (
+            "matchmove:",
+            "Matchmove failed. Check stage, camera motion, lens, holdouts and local diagnostics.",
         ),
         ("refinement directory", "Choose a fresh output directory."),
         (

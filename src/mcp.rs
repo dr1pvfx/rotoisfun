@@ -41,10 +41,28 @@ async fn call(p: impl Run + Send + 'static) -> CallToolResult {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Read the embedded workflow, color, depth, grading, grade-beauty, resolve, shot-planning, solve, evidence, review-gif, tracking, matte-qc, fusion, refinement, surface, tools or practice section for agent recipes, motion, edges and blur."
+        description = "Read the embedded workflow, color, depth, matchmove, grading, grade-beauty, resolve, shot-planning, solve, evidence, review-gif, tracking, matte-qc, fusion, refinement, surface, tools or practice section for agent recipes, motion, edges and blur."
     )]
     async fn guide(&self, Parameters(p): Parameters<Guide>) -> CallToolResult {
         call(p).await
+    }
+    #[tool(
+        description = "Solve one continuous camera track and lens with optional roto and depth. Export undistort/redistort STMaps, overscan, projected geometry and host cameras. Read guide matchmove and check dry_run first."
+    )]
+    async fn matchmove(
+        &self,
+        Parameters(p): Parameters<crate::matchmove::Matchmove>,
+    ) -> CallToolResult {
+        call(p).await
+    }
+    #[tool(
+        description = "Submit matchmove in the background. Keep this connection open and poll solve_status."
+    )]
+    fn submit_matchmove(
+        &self,
+        Parameters(p): Parameters<crate::matchmove::Matchmove>,
+    ) -> CallToolResult {
+        self.jobs.submit(move |stage| p.with_progress(stage))
     }
     #[tool(
         description = "Raster grading prep for a Resolve conform, current timeline or single source. Read guide grading. Use dry_run first. Models see Rec.709 SDR. Default source mode preserves decoded RGBA alongside named EXR mattes. Choose masks to omit picture, convert for explicit OCIO output. Set depth_model to include metric Z and depth splits. Includes QC and delivery.json. No grading project changes."
@@ -144,7 +162,7 @@ impl Server {
         self.jobs.submit(move |stage| p.run_progress(stage))
     }
     #[tool(
-        description = "Poll a job from submit_solve or submit_grade_prep on this same live MCP server. Returns state, stage and elapsed_seconds. Completed jobs return result and failed jobs return error. The last 16 finished jobs are retained. For a large report read report.json in the requested output."
+        description = "Poll a job from submit_solve, submit_matchmove or submit_grade_prep on this same live MCP server. Returns state, stage and elapsed_seconds. Completed jobs return result and failed jobs return error. The last 16 finished jobs are retained. For a large report read report.json in the requested output."
     )]
     async fn solve_status(&self, Parameters(p): Parameters<jobs::Status>) -> CallToolResult {
         let jobs = self.jobs.clone();

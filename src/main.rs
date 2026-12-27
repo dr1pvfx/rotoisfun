@@ -10,6 +10,7 @@ mod guided;
 mod helpers;
 mod hosts;
 mod lettering;
+mod matchmove;
 mod matte_alignment;
 mod matte_check;
 mod matte_metrics;
@@ -69,6 +70,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Solve a camera, distortion maps and projected scene. See guide matchmove.
+    Matchmove(Box<matchmove::Matchmove>),
     /// Prepare raster grading masks, optionally with source or OCIO-converted picture.
     GradePrep(Box<grade::Grade>),
     /// Estimate metric Z and near/mid/far masks. See guide depth and set --depth-model.
@@ -179,7 +182,7 @@ enum Action {
     Qc(Qc),
     /// Check topology, edge quality, temporal stability and optional reference agreement.
     MatteCheck(matte_check::Check),
-    /// Print JSON Schema for project, edits, solve, grading, depth or recipe.
+    /// Print JSON Schema for project, edits, solve, grading, depth, matchmove or recipe.
     Schema {
         #[arg(default_value = "project")]
         kind: String,
@@ -208,6 +211,7 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             .build_global()?;
     }
     let v = match cli.command {
+        Action::Matchmove(p) => p.run()?,
         Action::GradePrep(p) => p.run()?,
         Action::Depth(p) => p.depth_only().run()?,
         Action::GradePreview { request, output } => {
@@ -333,8 +337,9 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
             "recipe" => json!(schemars::schema_for!(refine::Recipe)),
             "solve" => json!(schemars::schema_for!(refine::Settings)),
+            "matchmove" => json!(schemars::schema_for!(matchmove::Matchmove)),
             "grading" | "depth" => json!(schemars::schema_for!(grade::Grade)),
-            _ => anyhow::bail!("choose project, edits, solve, grading, depth or recipe"),
+            _ => anyhow::bail!("choose project, edits, solve, grading, depth, matchmove or recipe"),
         },
         Action::Serve { project, port } => {
             viewer::serve(&project, port)?;

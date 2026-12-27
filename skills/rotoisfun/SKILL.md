@@ -1,6 +1,6 @@
 ---
 name: rotoisfun
-description: Plan and rotoscope a shot from a brief with rotoisfun CLI or MCP. Use for frame-by-frame assessment, cars and hard edges, hair, sky, green or blue screen keying, animated Bézier mattes, tracking, trimap refinement, edge stabilization, matte fusion and QC, face projections, metric video depth maps, Resolve grading prep, multichannel EXR clip mattes, beauty splits, split renders and editable Nuke or Flame GMask Tracer handoffs.
+description: Plan and rotoscope a shot from a brief with rotoisfun CLI or MCP. Use for frame-by-frame assessment, cars and hard edges, hair, sky, green or blue screen keying, animated Bézier mattes, tracking, trimap refinement, edge stabilization, matte fusion and QC, face projections, metric video depth maps, 3D camera tracking, anamorphic matchmove, projection meshes, clean plates, rotomation, Resolve grading prep, multichannel EXR clip mattes, beauty splits, split renders and editable Nuke or Flame GMask Tracer handoffs.
 ---
 
 # Rotoisfun
@@ -10,6 +10,12 @@ Act as the roto artist. Work through the shot, save an editable project, inspect
 ## Separate the model view from the master
 
 Use one fixed Rec.709 SDR model view per shot. Inspect tags, source part, alpha association, gamut and transfer with `ocio`, then confirm the color decision with `guide color`. Specify the actual camera `input_space` for log even when a movie claims BT.709. Check `resolved_by` for assumptions. Use automatic HDR mapping for confirmed BT.2020 PQ or HLG, and leave finished Rec.709 alone. Never infer log or gamut from brightness. Avoid double transforms and adaptive per-frame exposure. For mixed media set overrides per shot. Check highlights, spill, shadows and model clipping. Preserve signed original RGB, raw A and linear masks.
+
+## Camera solve and projected scene
+
+Read `guide matchmove` and split edits. Confirm source numbering, lens, squeeze, grid, active gate, motion and reference frame. Establish a static background with distributed near and far details. Use existing channels or build separate holdouts for people, cars, screens, changing shadows and reflections. A project can supply alpha and named actors directly. Prefer aligned camera-axis Z in meters. Distinguish model scale from measurements. With no Z, check parallax and ask for an endpoint distance only when real scale is required.
+
+Preflight `matchmove` with `dry_run:true`. Read gate, model view, scratch estimate and warnings. Review the lens round trip. Pilot a camera-only pass, then submit `submit_matchmove` to a new directory and poll `solve_status` on this connection. Use a rigid actor for car bodies and separate deforming mattes for people. Use `clean` with `plates` for original-encoding float output. Check `review.png`, coverage and p95 on the worst frames. Inspect a ground contact, plate edges after redistortion, revealed pixels, unresolved holes, missing actor samples and scale against a known distance. Return the scene with all companion files and name any unobserved areas. Never call a visible-surface proxy a complete rig or certify metric scale from monocular motion alone.
 
 ## Metric depth
 
