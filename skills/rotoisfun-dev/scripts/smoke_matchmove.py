@@ -151,7 +151,7 @@ def exercise(s, root, native):
     s.rpc("notifications/initialized", {}, notify=True)
     names = {t["name"] for t in s.rpc("tools/list", {})["tools"]}
     require({"matchmove", "submit_matchmove", "solve_status"} <= names, "Missing matchmove tools")
-    formats = ["usd", "obj", "nk", "houdini", "blender"] + (["blend", "abc"] if native else [])
+    formats = ["usd", "materialx", "obj", "nk", "houdini", "blender"] + (["blend", "abc"] if native else [])
     args = dict(
         source="plate.####.png",
         first=FIRST,
@@ -177,6 +177,9 @@ def exercise(s, root, native):
     direct = dict(args, actors=["car=car.####.png"])
     del direct["project"]
     require(s.call("matchmove", dry_run=True, **direct)["ready"], "External matte preflight failed")
+    s.call("matchmove", dry_run=True, expect_error="materialx", **dict(
+        direct, camera_only=True, formats=["materialx"], clean=False, rigid=[]))
+
     s.call("matchmove", expect_error="outside", dry_run=True, **dict(direct, output="../escape"))
     # Standalone lens solve on a squeezed gate with animated focus.
     profile = dict(

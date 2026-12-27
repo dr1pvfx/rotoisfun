@@ -319,6 +319,8 @@ rotoisfun regrain --source 'prep-v1/clean/clean.####.exr' \
 
 ## Camera tracking and reconstruction
 
+For an SDR movie, run `rotoisfun --grade-python "$PY" video-scene --source take.mov --output set-v001`. Open `scene.usda` with its projection textures and editable `looks.mtlx`. The [video scene guide](docs/matchmove.md#movie-to-usd-and-materialx) covers the standard solver and the **research-only** 4DAnything and VGGT options.
+
 > $rotoisfun Track this shot for a set extension. Hold the car out of the camera solve, track it separately as a rigid object, and give me a clean road, the projected set, both lens maps and a Blender scene. Check the camera against the measured depth.
 
 ![Synthetic camera dolly with the source, moving car holdout, reconstructed clean road and a Cycles render from the exported Blender scene](docs/images/matchmove.gif)
