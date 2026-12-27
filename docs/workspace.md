@@ -54,6 +54,19 @@ Choose **Matte QC** beside **Matte** and pick a view. The selected channel stays
 
 Unsaved edits show a labeled vector draft. Save to restore the selected QC view with raster inputs and feathering from the Rust compositor. The workspace displays an 8-bit preview at one instant. Use [CLI or MCP matte QC](matte-qc.md) for shutter sampling, channel comparisons and temporal checks.
 
+## Generate an HDRI while editing
+
+Use the [HDRI setup and capture guide](hdri.md) to prepare the local Python environment. Open a project with a linked plate, save your edits and click **HDRI** in the header.
+
+To reuse the shot's solved camera and lens maps, start the editor with `rotoisfun serve shot.roto --matchmove solve/`. If the first project frame corresponds to a differently numbered camera frame, add `--camera-first 0` for camera frame zero or supply the matching frame number. The browser only offers the solve selected at startup.
+
+1. Select one continuous shot or **Current** for a still. For a perspective plate, **Matchmove solve** uses the supplied camera by default, including for a single frame. Otherwise choose **Track rotation** for overlapping views or **Locked off** for a stationary camera and set the horizontal field of view. Use **360° panorama** for a 2:1 latitude–longitude plate or **Mirror ball** for a tight square crop of the sphere.
+2. For exposure brackets, enter one offset per frame in capture order, such as `−2, 0, +2`. Leave this blank for a normal shot. Select a saved channel in **Exclude matte** to keep moving subjects out of the environment. White excludes the subject.
+3. Choose how to treat unseen directions and SDR highlights. Diffuse fill estimates missing light. Black leaves gaps unlit. The default preserves original highlight levels. For clipped, unbracketed SDR panoramas, select **DiffHDR on CUDA server** or **Prepare for DiffHDR** for a [separate GPU run](hdri-expansion.md). Either choice sets the output to 2K. Manual gain can also brighten white surfaces.
+4. Choose the EXR size. Check **Include a roto assessment** to scan the entire project into the `assessment/` subdirectory, even if the HDRI uses a shorter range. Click **Generate HDRI** and keep editing. The render uses the saved revision at submission. Keep the server running and the browser tab open.
+
+Open **HDRI** again to check status or review the preview and warnings. Select **Lighting** to check diffuse, glossy and mirror reflections and **Estimates** for DiffHDR replacements. Select **Coverage** to see observed directions in white and gaps in black. The percentage measures the fraction of the sphere observed. **Copy path** copies the selected path, normally `environment.exr`, in a fresh directory beside the project. Each render keeps its own files. Check the coverage and assumptions before using this map for lighting or reflections.
+
 ## Sharing a shot with an agent
 
 Save before handing work to another session. The refresh button reloads edits from disk and clears the local undo history. Concurrent saves use the project revision. If another writer saves first, the workspace keeps the local edits and offers a recovery download. Keep the recovered `.roto` file separate while reconciling changes. Unfinished pen strokes are outside the saved project until closed.
@@ -61,3 +74,5 @@ Save before handing work to another session. The refresh button reloads edits fr
 ## Optional browser test
 
 With Node.js, Playwright and a browser available, run `cargo build` then `node --test tests/workspace.mjs` from the checkout. The test uses Playwright's Chromium by default. Set `CHROME_BIN` to an installed Chrome executable or `ROTOISFUN_BIN` to a custom build. It creates a temporary shot, checks spline animation and save/reload behavior, and verifies that a stale tab cannot overwrite a newer revision.
+
+Set `ROTOISFUN_TEST_HDRI=1` with the HDRI dependencies installed to also exercise a bracketed panorama and parallel roto assessment through the private browser route.

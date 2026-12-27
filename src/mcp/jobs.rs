@@ -21,7 +21,7 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Status {
-    /// Opaque ID returned by submit_solve or submit_grade_prep in this server session.
+    /// Opaque ID returned by submit_solve, submit_hdri or submit_grade_prep in this server session.
     pub job: String,
 }
 
@@ -56,6 +56,22 @@ fn diagnosis(error: &anyhow::Error) -> &'static str {
         (
             "--enable-resolve",
             "Start the server with --enable-resolve for live Resolve access.",
+        ),
+        (
+            "HDRI output directory",
+            "Choose a fresh HDRI output directory.",
+        ),
+        (
+            "No reliable pure rotation",
+            "Check overlap, focal length and motion. Split at cuts, use a camera solve or choose fixed alignment for a locked plate.",
+        ),
+        (
+            "Timed out waiting for matchmove",
+            "The matchmove solve did not publish in time. Check its job status and output directory.",
+        ),
+        (
+            "HDRI:",
+            "HDRI generation failed. Run hdri with dry_run=true and check the plate, exposure, holdout and camera settings.",
         ),
         (
             "grading output directory",

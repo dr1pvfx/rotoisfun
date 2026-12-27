@@ -24,6 +24,7 @@ const icons = {
   keyboard:
     "M2 5h20v14H2zM5 9h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1M5 12h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1M8 15h8",
   notes: "M5 3h14v18H5zM8 8h8m-8 4h8m-8 4h4",
+  globe: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 2c-6 5-6 15 0 20 6-5 6-15 0-20M2 12h20",
   save: "M4 3h12l5 5v13H3V3zM8 3v6h7V3M7 21v-8h10v8",
   fit: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
   fitTime: "M3 4v16M21 4v16M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3",
@@ -85,7 +86,7 @@ const canvas = $("canvas"),
   ctx = canvas.getContext("2d");
 const ruler = $("ruler"),
   tc = ruler.getContext("2d");
-const modal = document.querySelector("dialog");
+const modal = $("modal");
 let project,
   frame,
   selected,
@@ -155,11 +156,25 @@ async function request(path, options) {
   }
   return response;
 }
+async function postJson(path, data) {
+  const response = await request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return response.json();
+}
 async function load() {
   stop();
   for (const el of all("header, main")) el.inert = true;
   try {
-    project = await (await request("project")).json();
+    const response = await request("project");
+    project = await response.json();
+    if (response.headers.get("X-Matchmove") === "available" && !$("hdriMatchmove")) {
+      const option = new Option("Matchmove solve", "matchmove", true, true);
+      option.id = "hdriMatchmove";
+      $("hdriAlignment").prepend(option);
+    }
   } catch (error) {
     showModal("Unable to load project", error.message, { Retry: load });
     if (project) for (const el of all("header, main")) el.inert = false;
@@ -181,6 +196,8 @@ async function load() {
   $("title").textContent = title;
   $("title").title = project.source || "No plate linked";
   $("brief").hidden = !project.brief;
+  $("hdri").disabled = !project.source;
+  $("hdri").title = project.source ? "Generate an HDRI from this plate" : "Link a plate to generate an HDRI";
   $("res").textContent = project.width + " × " + project.height;
   $("fps").textContent = round(project.fps) + " fps";
   $("frame").min = project.first;
@@ -198,14 +215,7 @@ async function save() {
   stop();
   $("save").disabled = true;
   try {
-    const saved = await (
-      await request("project", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(project),
-      })
-    ).json();
-    project = saved;
+    project = await postJson("project", project);
     dirty = false;
     toast("Saved revision " + project.revision);
   } catch (error) {
@@ -245,6 +255,187 @@ window.addEventListener("beforeunload", e => {
     e.returnValue = "";
   }
 });
+
+// Keep the request independent of later edits, including changes to the matte.
+const hdriDialog = $("hdriDialog");
+function hdriScreen(state) {
+  const button = $("hdri");
+  button.className = state;
+  button.title = {
+    settings: "Generate an HDRI from this plate",
+    running: "Generating HDRI…",
+    ready: "Review the latest HDRI",
+    failed: "Review HDRI error",
+  }[state];
+  $("hdriForm").hidden = state === "running" || state === "ready";
+  $("hdriRunning").hidden = state !== "running";
+  $("hdriResult").hidden = state !== "ready";
+  hdriDialog.scrollTop = 0;
+}
+function hdriFields() {
+  const perspective = $("hdriProjection").value === "perspective";
+  const multiple = +$("hdriFirst").value !== +$("hdriLast").value;
+  const camera = $("hdriAlignment");
+  camera.disabled = camera.closest("label").hidden = !perspective || (!multiple && !$("hdriMatchmove"));
+  if ($("hdriMatchmove")) {
+    camera.querySelector('[value="auto"]').disabled = !multiple;
+    if (!multiple && camera.value === "auto") camera.value = "fixed";
+  }
+  $("hdriFov").disabled = $("hdriFov").closest("label").hidden = !perspective || camera.value === "matchmove";
+  $("hdriBracket").hidden = !multiple;
+  const expansion = $("hdriHighlights");
+  expansion.disabled = multiple && !!$("hdriExposures").value.trim();
+  const mode = expansion.disabled ? "bracket" : expansion.value;
+  const width = $("hdriWidth");
+  const pano = mode === "diffhdr" || mode === "prepare";
+  if (pano && !width.disabled) {
+    width.dataset.previous = width.value;
+    width.value = "2048";
+  } else if (!pano && width.disabled) width.value = width.dataset.previous;
+  width.disabled = pano;
+  $("hdriSubmit").textContent = mode === "prepare" ? "Prepare panorama" : "Generate HDRI";
+  const hint = {
+    diffhdr: "Estimate highlights in the SDR panorama using the configured CUDA worker.",
+    prepare: "Save a 2:1 SDR panorama for DiffHDR on another machine.",
+    bracket: "Use the supplied exposure offsets for this merge.",
+    "": "An SDR plate cannot show the true intensity of clipped lights.",
+  }[mode] ?? "Brighten near-white pixels manually. White surfaces can also brighten.";
+  $("hdriExpansionHelp").textContent = hint + (pano ? " Partial coverage can bias the estimate." : "");
+  $("hdriError").textContent = $("hdriSubmit").disabled ? "Save your edits before generating an HDRI." : "";
+}
+function hdriRange(current) {
+  $("hdriFirst").value = current ? frame : project.first;
+  $("hdriLast").value = current ? frame : project.last;
+  hdriFields();
+}
+function configureHdri() {
+  const failure = $("hdri").classList.contains("failed") && $("hdriError").textContent;
+  const holdout = $("hdriHoldout"), previous = holdout.value;
+  holdout.replaceChildren(new Option("None", ""));
+  if (project.shapes.length || rasters().length) {
+    for (const option of $("plane").options) holdout.append(option.cloneNode(true));
+    if ([...holdout.options].some(o => o.value === previous)) holdout.value = previous;
+  }
+  for (const input of [$("hdriFirst"), $("hdriLast")]) {
+    input.min = project.first;
+    input.max = project.last;
+  }
+  if (!$("hdriFirst").value) hdriRange(false);
+  $("hdriRevision").textContent = "rev " + project.revision;
+  $("hdriSubmit").disabled = dirty || !!draft.length || !!saving;
+  hdriFields();
+  if (failure && !$("hdriSubmit").disabled) $("hdriError").textContent = failure;
+  hdriScreen("settings");
+}
+click("hdri", () => {
+  if (drag || saving) return;
+  stop();
+  if (!$("hdriForm").hidden) configureHdri();
+  hdriDialog.showModal();
+});
+click("hdriClose", () => hdriDialog.close());
+click("hdriDismiss", () => hdriDialog.close());
+click("hdriCurrent", () => hdriRange(true));
+click("hdriAll", () => hdriRange(false));
+click("hdriConfigure", configureHdri);
+const hdriViews = all("#hdriViews button");
+function showHdriView(selected) {
+  for (const button of hdriViews) {
+    const active = selected === button;
+    $(button.getAttribute("aria-controls")).hidden = !active;
+    button.classList.toggle("on", active);
+    button.setAttribute("aria-pressed", active);
+  }
+  $("hdriLegend").textContent = selected.title;
+}
+for (const button of hdriViews) button.onclick = () => showHdriView(button);
+function hdriPaths({ output, environment, diffhdr_input }, prepare) {
+  const folder = output + (output.includes("\\") ? "\\" : "/");
+  const file = $("hdriFile");
+  $("hdriPrepared").hidden = !prepare || !diffhdr_input;
+  file.value = $("hdriPrepared").hidden ? "exr" : "png";
+  file.onchange = () => {
+    $("hdriPath").textContent = folder + (file.value === "png" ? diffhdr_input : environment);
+  };
+  file.onchange();
+}
+click("hdriCopy", async () => {
+  try {
+    await navigator.clipboard.writeText($("hdriPath").textContent);
+    $("hdriCopyText").textContent = "Copied";
+    setTimeout(() => ($("hdriCopyText").textContent = "Copy path"), 1600);
+  } catch {
+    window.getSelection().selectAllChildren($("hdriPath"));
+  }
+});
+for (const id of ["hdriFirst", "hdriLast", "hdriProjection", "hdriAlignment", "hdriHighlights"])
+  $(id).onchange = hdriFields;
+$("hdriExposures").oninput = hdriFields;
+$("hdriForm").onsubmit = async e => {
+  e.preventDefault();
+  if ($("hdriSubmit").disabled || !project.source || dirty || draft.length || saving) return;
+  const first = +$("hdriFirst").value, last = +$("hdriLast").value;
+  const params = {
+    revision: project.revision,
+    first, last,
+    width: +$("hdriWidth").value,
+    projection: $("hdriProjection").value,
+    alignment: $("hdriAlignment").disabled ? "fixed" : $("hdriAlignment").value,
+    fov: $("hdriFov").disabled ? undefined : +$("hdriFov").value,
+    holdout: $("hdriHoldout").value || undefined,
+    fill: $("hdriFill").value,
+    assess: $("hdriAssess").checked,
+  };
+  const error = $("hdriError");
+  if (last < first) return (error.textContent = "Last frame must follow the first.");
+  const ev = $("hdriExposures").value.trim().replaceAll("−", "-");
+  if (ev && first !== last) {
+    const values = ev.split(",").map(s => s.trim() ? Number(s) : NaN);
+    if (values.length !== last - first + 1 || values.some(n => !Number.isFinite(n) || Math.abs(n) > 24))
+      return (error.textContent = "Enter " + (last - first + 1) + " comma-separated values from −24 to +24 EV.");
+    params.exposures = values;
+  } else {
+    const mode = $("hdriHighlights").value;
+    if (mode === "diffhdr" || mode === "prepare") params.sdr_expansion = mode;
+    else if (mode) params.highlight_stops = +mode;
+  }
+  const prepare = params.sdr_expansion === "prepare";
+  $("hdriSubmit").disabled = true;
+  $("hdriRevision").textContent = "rev " + params.revision + " · " + (first === last ? first : first + "–" + last);
+  hdriScreen("running");
+  hdriDialog.close();
+  toast(prepare ? "Preparing panorama for DiffHDR." : "Generating HDRI. Keep editing while it runs.");
+  try {
+    const result = await postJson("hdri", params);
+    $("hdriPreview").src = result.preview_data;
+    $("hdriSpheres").src = result.lighting_data;
+    $("hdriMask").src = result.coverage_data;
+    $("hdriEstimates").hidden = !result.expansion_data;
+    if (result.expansion_data) $("hdriExpansionMask").src = result.expansion_data;
+    else $("hdriExpansionMask").removeAttribute("src");
+    showHdriView($("hdriImage"));
+    $("hdriCoverage").textContent = round(result.coverage * 100) + "% observed";
+    const kinds = { sdr_estimate: "SDR estimate", exposure_merge: "Exposure merge", diffhdr: "DiffHDR",
+      hdr_display: "Display HDR", scene: "Scene linear" };
+    $("hdriKind").textContent = (kinds[result.kind] || result.kind) + " · " + result.width + " × " + result.height;
+    if (result.alignment === "matchmove") $("hdriKind").textContent += " · Matchmove solve";
+    $("hdriWarnings").replaceChildren(...result.warnings.map(text => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }));
+    $("hdriAssessment").hidden = !result.roto_assessment;
+    hdriPaths(result, prepare);
+    hdriScreen("ready");
+    if (!hdriDialog.open) toast(prepare ? "Panorama ready. Open HDRI for the GPU input path."
+      : "HDRI ready. Open HDRI to review coverage.");
+  } catch (failure) {
+    error.textContent = failure.message;
+    hdriScreen("failed");
+    if (hdriDialog.open) configureHdri();
+    else toast("Generation failed. Open HDRI for details.");
+  }
+};
 
 // Share untouched animation data between undo steps. One knot drag copies
 // only one key, even if a shot contains thousands of tracked frames.
@@ -1501,7 +1692,7 @@ click("help", () => {
 });
 click("close", () => modal.close());
 document.addEventListener("keydown", e => {
-  if (!project || modal.open) return;
+  if (!project || modal.open || hdriDialog.open) return;
   const key = e.key.toLowerCase(),
     mod = e.metaKey || e.ctrlKey;
   if (e.target.matches("input,select")) {

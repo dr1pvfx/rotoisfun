@@ -87,9 +87,14 @@ def file_at(seq, frame):
 
 
 def fingerprint(seq, first, last):
+    frames = range(first, last + 1 if seq[1] else first + 1)
+    return file_stamp((f, file_at(seq, f)) for f in frames)
+
+
+def file_stamp(files):
     digest = hashlib.sha256()
-    for f in range(first, last + 1 if seq[1] else first + 1):
-        info = file_at(seq, f).stat()
+    for f, path in files:
+        info = path.stat()
         require(info.st_size, f"Empty file at {f}")
         digest.update(f"{info.st_size} {info.st_mtime_ns}\n".encode())
     return digest.hexdigest()

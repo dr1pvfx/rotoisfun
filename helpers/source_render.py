@@ -16,7 +16,7 @@ import ocio_plate
 import model_color
 
 
-def checked_mapping(req, source):
+def checked_mapping(req, source, *, return_manifest=False):
     if not req.get("manifest"):
         if (source.parent / ".rotoisfun-proxy").exists():
             raise ValueError("Missing color manifest. Restore the original plate mapping")
@@ -61,7 +61,7 @@ def checked_mapping(req, source):
                 (stat.st_size, stat.st_mtime_ns) == (row["input_size"], row["input_mtime_ns"]),
                 f"Original changed at {frame}. Prepare a new shot",
             )
-    return rows, doc.get("model_view", {})
+    return rows, doc if return_manifest else doc.get("model_view", {})
 
 
 def original_frames(req):
