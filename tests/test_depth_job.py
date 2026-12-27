@@ -37,6 +37,47 @@ class DepthJob(unittest.TestCase):
         path = self.out / row["grading"]["qc_file"]
         return [json.loads(line) for line in path.read_text().splitlines()]
 
+    def test_video_schedule_and_lens_validation(self):
+        opts = dict(preset="depth", depth_model="vda-small", display_ready=True, dry_run=True)
+        plan = self.submit(self.shot, **opts)["preview"][0]["depth"]
+        self.assertEqual((plan["window"], plan["overlap"], plan["strength"]), (32, 10, 0))
+        self.assertNotIn("license_notice", plan)
+        big = dict(depth_size=518, depth_encoder_batch=4, depth_precision="bf16", depth_device="cuda")
+        tuned = self.submit(self.shot, **opts, **big)["preview"][0]["depth"]
+        self.assertEqual((tuned["input_size"], tuned["encoder_batch"], tuned["precision"]), (518, 4, "bf16"))
+        for bad in (dict(depth_window=16), dict(depth_overlap=5), dict(depth_focal_px=512),
+                    dict(depth_model="metric-anything"), dict(depth_size=513), dict(depth_size=1022),
+                    dict(depth_model="depth-pro", depth_size=504), dict(depth_encoder_batch=33),
+                    dict(depth_precision="bf16"), dict(depth_device="cuda", depth_precision="fp8"),
+                    dict(depth_model="v2-indoor", depth_focal_px=500),
+                    dict(depth_model="v2-outdoor", depth_window=32)):
+            with self.assertRaises(ValueError):
+                self.submit(self.shot, **(opts | bad))
+
+    @unittest.skipUnless(find_spec("cv2"), "needs OpenCV")
+    def test_hint_channels_preserve_artist_and_depth_and_allow_subset(self):
+        shot = dict(self.shot, masks={"subject": "key.exr"}, depth_source="z.exr")
+        for bad in (dict(depth_hint="depth_near"), dict(depth_hint="missing"),
+                    dict(depth_hint_radius=4), dict(depth_hint="subject", depth_hint_radius=0),
+                    dict(depth_hint="subject", depth_hint_radius=True)):
+            with self.assertRaises(ValueError):
+                self.submit(shot, dry_run=True, **bad)
+        opts = dict(depth_hint="subject", depth_hint_radius=2, bits=32)
+        subset = dict(shot, id="subset", aperture=[1, 0, 10, 8])
+        dry = self.submit(subset, channels=["depth_disagree"], dry_run=True, **opts)
+        self.assertEqual(dry["layers"], ["depth_disagree"])
+        row, = self.delivery(self.submit(shot, **opts))
+        _, planes = self.read(row, 1001)
+        for ch in ("Z", "depth_raw.Z"):
+            np.testing.assert_array_equal(planes[ch], self.z)
+        np.testing.assert_array_equal(planes["subject.A"], self.key)
+        flipped = (self.key >= .5) != planes["depth_candidate.A"]
+        np.testing.assert_array_equal(planes["depth_disagree.A"], flipped)
+        self.assertEqual(self.qc(row)[0]["depth"]["hint"]["changed_pixels"], int(flipped.sum()))
+        self.out = self.out.with_name("subset")
+        row, = self.delivery(self.submit(subset, channels=["depth_disagree"], **opts))
+        self.assertIn("depth_disagree.A", self.read(row, 1001)[1])
+
     def test_video_delay_flush_and_cut_keep_predictions_paired_with_sources(self):
         import depth_job
         streams = []

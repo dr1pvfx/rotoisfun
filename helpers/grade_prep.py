@@ -528,6 +528,8 @@ class Shot:
         names = list(Beauty.BEAUTY if self.preset == "beauty" else Beauty.PEOPLE if self.beauty else ())
         if self.depth:
             names.extend(depth_job.SPLITS)
+            if self.depth.hint:
+                names.extend(("depth_candidate", "depth_disagree"))
         self.masks = {}
         require(isinstance(shot.get("masks", {}), dict), "masks must map names to mask descriptors")
         self.mask_stamps = {}
@@ -553,6 +555,13 @@ class Shot:
             mask_plane(seq, start, options, meta)
             self.masks[name] = (seq, options, start)
             names.append(name)
+        if self.depth and self.depth.hint:
+            require(
+                self.depth.hint in self.masks or
+                (self.beauty and self.depth.hint in
+                 (Beauty.BEAUTY if self.preset == "beauty" else Beauty.PEOPLE)),
+                "depth_hint needs an independent mask from the conform or beauty preset",
+            )
         self.names = req["channels"] or names
         require(
             0 < len(self.names) <= 64
@@ -733,8 +742,17 @@ class Shot:
             if info["reset"] == "cut_candidate" or info["temporal"]["cut_candidate"]:
                 qc["flags"].append("depth_cut_candidate")
         for key, (seq, options, start) in self.masks.items():
-            if key in self.names:
+            if key in self.names or (self.depth and key == self.depth.hint):
                 masks[key] = mask_plane(seq, start + frame - self.lo, options, self.meta)[active]
+        if self.depth and self.depth.hint:
+            from depth_hints import review
+
+            suggestions, counts = review(
+                depth["depth_raw.Z"][active], masks[self.depth.hint], self.depth.radius,
+                self.depth.info["infinite_sky_m"],
+            )
+            masks.update(suggestions)
+            qc["depth"]["hint"] = dict(mask=self.depth.hint, **counts)
         width, height = self.meta["width"], self.meta["height"]
         planes = {}
         for key in self.names:

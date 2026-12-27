@@ -13,7 +13,18 @@ from depth_temporal import Temporal, masks
 
 SPLITS = ("depth_near", "depth_mid", "depth_far")
 DP2 = {f"depth-pro-2-{k}": f"depthpro2-{k}" for k in "sblh"}
-FILES = {"depth-pro": "depth_pro.pt", "depth-pro-hf": "depth-pro-hf", "da3-metric": "da3-metric"}
+V2 = {
+    "v2-indoor": "depth_anything_v2_metric_hypersim_vits.pth",
+    "v2-outdoor": "depth_anything_v2_metric_vkitti_vits.pth",
+}
+FILES = {
+    **V2,
+    "vda-small": "metric_video_depth_anything_vits.pth",
+    "metric-anything": "student_depthmap.pt",
+    "depth-pro": "depth_pro.pt",
+    "depth-pro-hf": "depth-pro-hf",
+    "da3-metric": "da3-metric",
+}
 INFINITE_SKY_M = 1_000_000.0
 
 
@@ -36,6 +47,11 @@ def options(shot, request):
         "strength",
         "window",
         "overlap",
+        "hint",
+        "hint_radius",
+        "size",
+        "encoder_batch",
+        "precision",
     )
     names = {"depth_" + k for k in keys}
     for key in shot:
@@ -121,18 +137,38 @@ class Engines:
     def get(self, plan):
         if plan.name == "exr":
             return None
-        key = plan.name, plan.path, plan.device, plan.focal
+        key = (
+            plan.name,
+            plan.path,
+            plan.device,
+            plan.focal,
+            plan.size,
+            plan.encoder_batch,
+            plan.precision,
+        )
         if key != self.key:
             self.active = None
             self.key = None
             os.environ["HF_HUB_OFFLINE"] = "1"
             os.environ["TRANSFORMERS_OFFLINE"] = "1"
-            if plan.video:
+            if plan.name == "vda-small":
+                from depth_video import MetricVideo
+
+                self.active = MetricVideo(plan)
+            elif plan.name in V2:
+                import depth_v2
+
+                self.active = depth_v2.create(plan.name, plan.path, plan.device, plan.size)
+            elif plan.name == "metric-anything":
+                import depth_ma
+
+                self.active = depth_ma.create(plan.path, plan.device, plan.focal)
+            elif plan.video:
                 self.active = AppleVideo(plan)
             else:
                 from depth_models import create
 
-                self.active = create(plan.name, plan.path, plan.device, plan.focal)
+                self.active = create(plan.name, plan.path, plan.device, plan.focal, size=plan.size)
             self.key = key
         return self.active
 
@@ -146,7 +182,8 @@ class Plan:
         require(
             self.name in (*DP2, *FILES, "exr"), "Set depth_model from guide depth or supply depth_source"
         )
-        self.video = self.name in DP2
+        vda = self.name == "vda-small"
+        self.video = self.name in DP2 or vda
         self.external = self.name == "exr"
         self.device = opts.get("device", "auto")
         require(self.device in ("auto", "cpu", "cuda", "mps"), "Unknown depth_device")
@@ -159,6 +196,44 @@ class Plan:
         self.focal = number("focal_px", 0) if "focal_px" in opts else None
         require(self.focal is None or 0 < self.focal <= 1e8, "Supply depth_focal_px in input pixels")
         require(self.name != "da3-metric" or self.focal, "DA3 Metric requires calibrated depth_focal_px")
+        require(
+            self.name != "metric-anything" or self.focal,
+            "MetricAnything requires calibrated depth_focal_px",
+        )
+        sizes = {"vda-small": 322, "da3-metric": 504, "v2-indoor": 518, "v2-outdoor": 518}
+        require("size" not in opts or self.name in sizes, "depth_size requires VDA, DA3 Metric or V2")
+        self.size = opts.get("size", sizes.get(self.name))
+        if self.size is not None:
+            limit = 1008 if vda else 2016
+            require(
+                type(self.size) is int and 224 <= self.size <= limit and self.size % 14 == 0,
+                f"Use a multiple of 14 from 224 to {limit} for depth_size",
+            )
+        require(
+            vda or not {"encoder_batch", "precision"}.intersection(opts),
+            "depth_encoder_batch and depth_precision require vda-small",
+        )
+        self.encoder_batch = opts.get("encoder_batch", 32)
+        require(
+            type(self.encoder_batch) is int and 1 <= self.encoder_batch <= 32,
+            "Use depth_encoder_batch from 1 to 32",
+        )
+        self.precision = opts.get("precision", "fp32")
+        require(
+            self.precision == "fp32" or (self.precision in ("fp16", "bf16") and self.device == "cuda"),
+            "Use depth_precision fp32, or explicitly select CUDA for fp16 or bf16",
+        )
+        require(
+            not (self.focal and (vda or self.name in V2)), f"{self.name} does not accept depth_focal_px"
+        )
+        self.hint = opts.get("hint")
+        if self.hint is not None:
+            require(isinstance(self.hint, str) and self.hint, "Specify a mask name for depth_hint")
+        self.radius = opts.get("hint_radius", 6)
+        require("hint_radius" not in opts or self.hint, "depth_hint_radius requires depth_hint")
+        require(
+            type(self.radius) is int and 1 <= self.radius <= 32, "Use depth_hint_radius from 1 to 32"
+        )
         self.near, self.far = number("near", 2), number("far", 8)
         self.feather = number("feather", 0.25)
         require(
@@ -169,12 +244,16 @@ class Plan:
         require(0 <= self.strength <= 1, "depth_strength must be in [0,1]")
         require(
             self.video or not {"window", "overlap"}.intersection(opts),
-            "depth_window and depth_overlap require Apple Depth Pro 2",
+            "depth_window and depth_overlap require a video model",
         )
-        self.window = opts.get("window", 16 if self.video else 1)
+        self.window = opts.get("window", 32 if vda else 16 if self.video else 1)
         require(type(self.window) is int and 1 <= self.window <= 64, "Use depth_window from 1 to 64")
-        self.overlap = opts.get("overlap", min(4, self.window // 4))
+        self.overlap = opts.get("overlap", 10 if vda else min(4, self.window // 4))
         require(type(self.overlap) is int and 0 <= self.overlap < self.window, "Invalid depth_overlap")
+        require(
+            not vda or (self.window, self.overlap) == (32, 10),
+            "vda-small uses depth_window=32 and depth_overlap=10",
+        )
         self.path = self.fov = self.missing = None
         if self.external:
             require(
@@ -204,8 +283,8 @@ class Plan:
                 "Metric models need square pixels. Supply a desqueezed plate or aligned depth_source",
             )
         try:
-            if self.strength:
-                require(find_spec("cv2"), "Install OpenCV for depth_strength > 0")
+            if self.strength or self.hint:
+                require(find_spec("cv2"), "Install OpenCV for depth filtering or mask hints")
             if not self.external:
                 self.validate_model()
         except (ValueError, ImportError, OSError) as exc:
@@ -223,7 +302,18 @@ class Plan:
             infinite_sky_m=INFINITE_SKY_M,
             channels=["Z", "depth_raw.Z"],
         )
-        if self.video:
+        if self.hint:
+            self.info.update(hint=self.hint, hint_radius=self.radius, hint_source="depth_raw.Z")
+        if self.size:
+            self.info.update(input_size=self.size)
+        if vda:
+            self.info.update(
+                window=self.window,
+                overlap=self.overlap,
+                encoder_batch=self.encoder_batch,
+                precision=self.precision,
+            )
+        if self.name in DP2:
             self.info.update(
                 window=self.window,
                 overlap=self.overlap,
@@ -239,7 +329,22 @@ class Plan:
         require(folder, "Set --depth-models or ROTOISFUN_DEPTH_MODELS at startup. See guide depth")
         root = Path(folder).resolve(strict=True)
         require(root.is_dir(), "Use a local depth models directory")
-        if self.video:
+        if self.name == "vda-small":
+            from depth_video import validate
+
+            self.path = root / FILES[self.name]
+            validate(self.path)
+        elif self.name in V2:
+            import depth_v2
+
+            self.path = root / FILES[self.name]
+            depth_v2.validate(self.name, self.path)
+        elif self.name == "metric-anything":
+            import depth_ma
+
+            self.path = root / FILES[self.name]
+            depth_ma.validate(self.path)
+        elif self.video:
             stem = DP2[self.name]
             snapshot = root / stem / "model.safetensors"
             if snapshot.is_file():
@@ -372,7 +477,7 @@ class Plan:
                 if self.video and reason:
                     if stream is not None:
                         yield from deliver(engine.predictions(self, stream))
-                        require(not queue, "Depth Pro 2 missed frames at a cut")
+                        require(not queue, "Video depth missed frames at a cut")
                     stream = engine.stream(self)
                 queue.append((n, raw if picture and not replay else None, rgb, shot.model_stats, reason))
                 if self.video:

@@ -1,5 +1,9 @@
 # Metric depth and grading masks
 
+[Model tests](depth-benchmark.md) · [Windows setup](depth-windows.md) · [RTX PRO 6000 Blackwell tuning](blackwell.md) · [High-resolution roto](blackwell-roto.md)
+
+**Windows and CUDA are untested.** Mac measurements are in the comparison. The following settings are available through the CLI, MCP and individual conform shots.
+
 Ask the agent to read this guide and run a **dry run** before inference. Use `depth` for just the depth controls or add `depth_model` to `grade_prep` alongside people, beauty or supplied selections. Both accept the movie, image, numbered sequence and Resolve conform inputs from [grading prep](grading.md). No spline project is required.
 
 > Prepare depth and beauty controls for this cut. Use our approved local model with the calibrated camera data on each shot. Preserve source RGBA. Show the raw and filtered depth alongside the near, mid and far masks before linking anything.
@@ -11,12 +15,53 @@ Use existing registered Z when available. Model depth is an estimate of camera-a
 | Setting | Recommended use | Required local input |
 | --- | --- | --- |
 | `depth_source` | Existing rendered, captured or third-party metric Z | Aligned half or float EXR, positive meters in the active aperture |
+| `vda-small` | Moving plates and grading silhouettes | [Metric Video Depth Anything Small](https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Small) |
+| `v2-indoor`, `v2-outdoor` | Small single-frame baselines, indoor or driving scenes | [Hypersim Small, 20 m](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Hypersim-Small) or [VKITTI Small, 80 m](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small) |
+| `metric-anything` | High-detail monocular test on a calibrated hero frame | [MetricAnything Student DepthMap](https://huggingface.co/yjh001/metricanything_student_depthmap) and `depth_focal_px` |
 | `depth_model:"da3-metric"` | Calibrated monocular input | [DA3METRIC-LARGE](https://huggingface.co/depth-anything/DA3METRIC-LARGE) and `depth_focal_px`. The model card lists Apache 2.0. |
 | `depth-pro-2-s`, `depth-pro-2-b`, `depth-pro-2-l`, `depth-pro-2-h` | Joint video inference with overlapping windows. Start with S for a low-memory trial. H selects H+. | Matching [Apple Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) checkpoint and either focal pixels or the separate focal estimator |
 | `depth-pro` | Original Apple single-image estimator | Apple's [depth_pro.pt](https://ml-site.cdn-apple.com/models/depth-pro/depth_pro.pt) |
 | `depth-pro-hf` | Transformers version of the original single-image model | Local [apple/DepthPro-hf](https://huggingface.co/apple/DepthPro-hf) snapshot |
 
 **Rights and deployment.** Apple's [Depth Pro 2 model license](https://github.com/apple-aiml-research/ml-depth-pro-2/blob/main/LICENSE_MODEL) restricts the weights to noncommercial scientific research and academic development. It excludes product development and commercial exploitation. Do not select those weights for client work under that license. Check separate terms for [original Depth Pro](https://github.com/apple-aiml-research/ml-depth-pro#license), its [Transformers port](https://huggingface.co/apple/DepthPro-hf) and every dependency. Use a model approved for the intended work. This repository provides integration code. It includes no checkpoints, third-party model implementation or automatic weight downloads.
+
+## Resolution and memory
+
+- `depth_size` is the network target in pixels. Use multiples of 14. VDA accepts 224–1008 with a 322 default. V2 accepts 224–2016 with a 518 default. Both target the short side. VDA reduces its target for aspect ratios wider or taller than 1.78. DA3 accepts 224–2016 on the long side and defaults to 504. The upper bounds are input checks, not guarantees of memory or better output. Keep the plate focal value at the original active width. The worker records the actual network grid in `prediction_size`.
+- `vda-small` accepts `depth_encoder_batch` from 1 to 32. The default 32 sends all images to the encoder at once. Try 4 when increasing size. This splits the independent image encoder and leaves the 32-frame temporal head intact. `depth_precision` defaults to `fp32`. The untested `bf16` and `fp16` modes require explicit `depth_device:"cuda"` and apply only to VDA inference. Both Z outputs always stay float32.
+- Original Apple Depth Pro and MetricAnything use fixed 1536-square pyramids. Apple Depth Pro 2 uses its own presets. Network grid and EXR dimensions are separate. A 7680×4320 EXR can carry interpolated model predictions. Inspect them at the actual delivery scale.
+- On a large machine try a short VDA A/B with `depth_size:518`, `depth_encoder_batch:4` and FP32. Test another precision only after checking FP32. Always inspect the Z scale and moving edges again after changing size.
+
+## Roto and depth together
+
+Start with `vda-small` on moving plates when smooth relative separation is more useful than exact scale. For calibrated shots compare with `da3-metric` on a few moving frames and a known distance. Check [the measured tradeoffs](depth-benchmark.md) before choosing. A moving-camera test and a stationary first frame answer different questions.
+
+**Use roto to measure the subject.** Set `depth_hint` to an independent matte name from the conform or the active people/beauty preset. Each frame's `qc.jsonl` entry under `depth.hint` reports `p10_m`, `median_m`, `p90_m` and `samples` inside the original mask at coverage ≥ 0.5. Empty selections return null percentiles. Infinite sky is excluded. Read these statistics over the shot, check physical scale, then choose fixed grading bands for the cut. Recomputing grade thresholds every frame can cause pumping.
+
+**Use depth to check the silhouette.** This opt-in pass adds two review layers. `depth_candidate.A` is a binary contour proposal. `depth_disagree.A` marks its changes against the original thresholded silhouette. Both use unfiltered `depth_raw.Z` and leave the artist's mask, the picture and both Z planes intact. When selecting a channel subset, include the desired layers explicitly. Use `depth_hint_radius` in active image pixels (default 6, range 1–32). It requires OpenCV. Use a smaller radius around narrow structures.
+
+For each boundary pixel, compare nearby interior and exterior cores beyond the radius. The test abstains unless each has enough samples, the two log-depth means differ by more than log(1.1) and the difference exceeds three times their combined standard deviation. Only a pixel close to the opposite layer can flip. QC reports boundary, supported and changed pixel counts. Zero changes with little support means inconclusive evidence. The proposal is frame-local. Review it in motion, especially near partial occlusion, glass and reflections. Use accepted changes as trimap or tracking prompts. Preserve fractional alpha on curls, defocus and motion blur. Never feed an edge-snapped depth pass back as evidence for the same matte.
+
+Here is a minimal local conform for a display-ready plate. Set the actual input encoding for camera sources.
+
+```json
+{"version":1,"fps":24,"shots":[
+  {"id":"airplane","source":"plane.####.png","first":1001,"last":1016,
+   "masks":{"aircraft":"coarse.####.png"}}
+]}
+```
+
+Call MCP `depth` with the following fields. Check `ready`, missing dependencies and layers, then set `dry_run` to false with a fresh output. For a background job pass the same settings to `submit_grade_prep` with `preset:"depth"`.
+
+```json
+{"conform":"edit.json","display_ready":true,"depth_model":"vda-small",
+ "depth_hint":"aircraft","depth_hint_radius":6,"dry_run":true,"output":"check-v1"}
+```
+
+```sh
+rotoisfun depth --conform edit.json --display-ready --depth-model vda-small \
+  --depth-hint aircraft --depth-hint-radius 6 --dry-run
+```
 
 ## Local setup
 
@@ -32,10 +77,23 @@ mkdir -p "$ROTOISFUN_DEPTH_MODELS"
 
 Choose the appropriate upstream package and PyTorch build for the device. The directory below is relative to `ROTOISFUN_DEPTH_MODELS`. Alternatively start the CLI or MCP server with `--depth-models /trusted/models`. Without a dedicated depth directory, the grading model directory is used. Keep weights outside the workspace. A tool request cannot specify a model path, repository or executable.
 
-- **Depth Anything 3.** Install [the upstream package](https://github.com/ByteDance-Seed/Depth-Anything-3#installation) with its dependencies and safetensors. Put the metric snapshot's `config.json` and `model.safetensors` in `da3-metric/`. The adapter uses the installed metric preset at processing resolution 504. It rescales the input focal length to the prediction grid, applies the [published metric calibration](https://github.com/ByteDance-Seed/Depth-Anything-3#-faq), then returns full plate dimensions. Relative or nested models need different scale handling.
+- **Video Depth Anything.** Use the [tested upstream checkout](https://github.com/DepthAnything/Video-Depth-Anything/tree/4f5ae23172ba60fd7bc11ef671cca678842c7072). Install torch, torchvision, OpenCV, einops, easydict and tqdm. Make the checkout root importable by the worker. Put [metric_video_depth_anything_vits.pth](https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth) at the model root. By default the adapter runs the metric network at a nominal short side of 322 px to reduce memory, buffers 32 frames, reuses ten keyframes and blends eight overlapping predictions. The window and overlap are fixed. Short clips still pay for a full window. Verify full-resolution edges and multi-window seams for the delivery.
+- **Depth Anything V2.** Use torch, torchvision, OpenCV and the [metric_depth subdirectory](https://github.com/DepthAnything/Depth-Anything-V2/tree/main/metric_depth). The repository root exposes a same-named relative model. Put [depth_anything_v2_metric_hypersim_vits.pth](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Hypersim-Small/resolve/main/depth_anything_v2_metric_hypersim_vits.pth) or [depth_anything_v2_metric_vkitti_vits.pth](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small/resolve/main/depth_anything_v2_metric_vkitti_vits.pth) at the model root. Both V2 presets and VDA verify official file hashes before loading because relative weights can have identical shapes. None of these three presets accepts focal length.
+- **MetricAnything.** Use the [tested student code](https://github.com/metric-anything/metric-anything/tree/616a5e6762f5fc40d1a4ef990fee04c800532f59/models/student_depthmap) with torch, torchvision and NumPy. Put the official [student_depthmap.pt](https://huggingface.co/yjh001/metricanything_student_depthmap/resolve/main/student_depthmap.pt) at the model root. Register the two trusted paths shown below in a dedicated venv. The adapter verifies the checkpoint, loads the local architecture and uses BF16 on MPS or compatible CUDA, otherwise FP32. It requires calibrated focal pixels. Check the upstream dependencies and DINOv3 terms. The upstream demo requirements pin an older torch version. Keep those separate from a Blackwell environment.
+- **Depth Anything 3.** Install [the upstream package](https://github.com/ByteDance-Seed/Depth-Anything-3#installation) with its dependencies and safetensors. Put the metric snapshot's `config.json` and `model.safetensors` in `da3-metric/`. The adapter uses the installed metric preset at default processing resolution 504. It rescales the input focal length to the prediction grid, applies the [published metric calibration](https://github.com/ByteDance-Seed/Depth-Anything-3#-faq), then returns full plate dimensions. The worker loads the installed metric network directly to avoid unrelated 3D exporters and their native libraries. For large sky fills it uses the full non-sky 99th percentile to remove random sampling variation. Relative or nested models need different scale handling.
 - **Depth Pro 2.** Install Apple's [Python package](https://github.com/apple-aiml-research/ml-depth-pro-2) in this environment. The tested upstream API is at [aa389cb](https://github.com/apple-aiml-research/ml-depth-pro-2/tree/aa389cbb0b74341664ed663a0966c859905cd6c0). Use the official files below with the original download names, or the shorter names. Keep a single file per size.
-- **Original Apple.** Install [ml-depth-pro](https://github.com/apple-aiml-research/ml-depth-pro) and place `depth_pro.pt` at the model root.
+- **Original Apple.** Install [ml-depth-pro](https://github.com/apple-aiml-research/ml-depth-pro) and place `depth_pro.pt` at the model root. For MPS the worker uses FP16 and processes the 35 independent pyramid patches in groups of five, preserving intermediate activations and their order. The tested implementation is [9e65e4d](https://github.com/apple-aiml-research/ml-depth-pro/tree/9e65e4dbe9568d23c546fcec53302b10445e109e).
 - **Transformers.** Install torch, torchvision, Pillow, safetensors and a [Transformers release supporting DepthPro](https://huggingface.co/docs/transformers/model_doc/depth_pro). Put `config.json`, `preprocessor_config.json` and `model.safetensors` under `depth-pro-hf/`.
+
+For VDA, V2 or MetricAnything, add the relevant trusted path to the isolated environment. The worker starts Python in isolated mode, which ignores `PYTHONPATH`. Replace the paths below with the actual checkouts. Run only the line for each installed model.
+
+```sh
+SITE=$("$ROTOISFUN_GRADE_PYTHON" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+printf '%s\n' /trusted/Video-Depth-Anything > "$SITE/rotoisfun-vda.pth"
+printf '%s\n' /trusted/Depth-Anything-V2/metric_depth > "$SITE/rotoisfun-v2.pth"
+STUDENT=/trusted/metric-anything/models/student_depthmap
+printf '%s\n' "$STUDENT" "$STUDENT/network" > "$SITE/rotoisfun-ma.pth"
+```
 
 | Depth Pro 2 files | Apple .pt download | Alternative snapshot |
 | --- | --- | --- |

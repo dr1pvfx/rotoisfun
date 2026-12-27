@@ -276,7 +276,7 @@ pub struct Grade {
     display: Option<String>,
     #[arg(long)]
     view: Option<String>,
-    /// Optional metric depth. depth-pro-2-s/b/l/h, depth-pro, depth-pro-hf, da3-metric or exr.
+    /// Metric depth. vda-small, v2-indoor/outdoor, da3-metric, metric-anything, depth-pro[-hf], depth-pro-2-s/b/l/h or exr.
     #[arg(long)]
     depth_model: Option<String>,
     /// Existing aligned EXR with positive Z in meters. Use #### for a sequence.
@@ -294,15 +294,30 @@ pub struct Grade {
     /// Inference device. auto, cpu, cuda or mps.
     #[arg(long)]
     depth_device: Option<String>,
-    /// Apple Depth Pro 2 buffered video window (1..64, default 16).
+    /// VDA/V2 short side or DA3 long side in pixels, multiple of 14. Delivery retains original resolution.
+    #[arg(long)]
+    depth_size: Option<u32>,
+    /// VDA encoder frames per batch, 1..32. The temporal network still sees all 32 frames.
+    #[arg(long)]
+    depth_encoder_batch: Option<u32>,
+    /// VDA inference precision, fp32 by default. fp16 and bf16 require explicit CUDA.
+    #[arg(long)]
+    depth_precision: Option<String>,
+    /// Video window. Apple Depth Pro 2 uses 1..64 (default 16), vda-small always uses 32.
     #[arg(long)]
     depth_window: Option<u32>,
-    /// Overlap between video windows (default min(4, window/4)).
+    /// Overlap between video windows. vda-small uses 10, DP2 defaults to min(4, window/4).
     #[arg(long)]
     depth_overlap: Option<u32>,
-    /// Motion-compensated post-filter 0..1. Defaults to 0 for DP2 and supplied Z, 0.6 otherwise.
+    /// Motion-compensated post-filter 0..1. Defaults to 0 for video models and supplied Z, 0.6 otherwise.
     #[arg(long)]
     depth_strength: Option<f32>,
+    /// Independent mask layer to compare with raw Z. Adds depth_candidate and depth_disagree.
+    #[arg(long)]
+    depth_hint: Option<String>,
+    /// Radius around the mask edge for depth hints in plate pixels (1..32, default 6).
+    #[arg(long)]
+    depth_hint_radius: Option<u32>,
     /// Near/mid transition in meters, default 2.
     #[arg(long)]
     depth_near: Option<f32>,
@@ -325,6 +340,10 @@ pub(crate) fn bundle(script_dir: &Path) -> Result<()> {
             include_str!("../helpers/source_render.py"),
         ),
         ("depth_job.py", include_str!("../helpers/depth_job.py")),
+        ("depth_hints.py", include_str!("../helpers/depth_hints.py")),
+        ("depth_video.py", include_str!("../helpers/depth_video.py")),
+        ("depth_v2.py", include_str!("../helpers/depth_v2.py")),
+        ("depth_ma.py", include_str!("../helpers/depth_ma.py")),
         (
             "depth_models.py",
             include_str!("../helpers/depth_models.py"),

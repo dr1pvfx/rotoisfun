@@ -53,7 +53,7 @@ impl Server {
         call(p).await
     }
     #[tool(
-        description = "Generate full float metric Z, depth_raw.Z and near/mid/far masks. Like grade_prep with preset depth. Choose depth_model or supply depth_source, check dry_run and guide depth. Apple Depth Pro 2 weights are research-only. For background processing call submit_grade_prep with preset depth."
+        description = "Generate full float metric Z, depth_raw.Z and near/mid/far masks. Like grade_prep with preset depth. Choose depth_model or supply depth_source. Set depth_hint to a separate mask for candidate and disagreement layers. Check dry_run and guide depth. Apple Depth Pro 2 weights are research-only. For background processing call submit_grade_prep with preset depth."
     )]
     async fn depth(&self, Parameters(p): Parameters<crate::grade::Grade>) -> CallToolResult {
         call(p.depth_only()).await

@@ -16,7 +16,18 @@ import sys
 _PACKAGES = {
     "depth-pro": ("torch", "torchvision", "depth_pro"),
     "depth-pro-hf": ("torch", "torchvision", "transformers", "safetensors", "PIL"),
-    "da3-metric": ("torch", "depth_anything_3", "safetensors"),
+    "da3-metric": (
+        "torch",
+        "torchvision",
+        "depth_anything_3",
+        "safetensors",
+        "PIL",
+        "cv2",
+        "omegaconf",
+        "einops",
+        "imageio",
+        "addict",
+    ),
 }
 
 
@@ -75,6 +86,37 @@ def _choose_device(torch, requested):
     return requested
 
 
+def _apple_patch_batches(encoder, torch):
+    """Keep the original Depth Pro image pyramid but limit the MPS batch to five tiles."""
+    import weakref
+
+    parent = weakref.ref(encoder)
+
+    class PatchBatches(torch.nn.Module):
+        def __init__(self, backbone):
+            super().__init__()
+            self.backbone = backbone
+
+        @property
+        def patch_embed(self):
+            return self.backbone.patch_embed
+
+        def forward(self, tiles):
+            # The upstream encoder reads two intermediate activations saved by
+            # forward hooks. Concatenate those in the same order as the tokens.
+            enc = parent()
+            tokens, low, high = [], [], []
+            for batch in tiles.split(5, dim=0):
+                tokens.append(self.backbone(batch))
+                low.append(enc.backbone_highres_hook0)
+                high.append(enc.backbone_highres_hook1)
+            enc.backbone_highres_hook0 = torch.cat(low)
+            enc.backbone_highres_hook1 = torch.cat(high)
+            return torch.cat(tokens)
+
+    encoder.patch_encoder = PatchBatches(encoder.patch_encoder)
+
+
 def _apple(path, device):
     import torch
     from depth_pro.depth_pro import DEFAULT_MONODEPTH_CONFIG_DICT, create_model_and_transforms
@@ -82,8 +124,15 @@ def _apple(path, device):
     # Bypass Apple's default relative checkpoint path and deserialize a state
     # dict only, including with torch versions predating weights_only by default.
     config = replace(DEFAULT_MONODEPTH_CONFIG_DICT, checkpoint_uri=None)
-    model, transform = create_model_and_transforms(config=config, device=torch.device(device))
-    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
+    mps = device == "mps"
+    precision = {"precision": torch.float16} if mps else {}
+    model, transform = create_model_and_transforms(
+        config=config, device=torch.device(device), **precision
+    )
+    state = torch.load(path, map_location="cpu", weights_only=True, mmap=mps)
+    model.load_state_dict(state, strict=True)
+    if mps:
+        _apple_patch_batches(model.encoder, torch)
     model.eval()
 
     def predict(rgb, focal):
@@ -133,21 +182,48 @@ def _transformers(path, device):
     return predict
 
 
-def _da3(path, device):
+def _da3_stabilize_sky(depth, sky_scores):
+    """Replace DA3's randomly sampled sky fill with the full 99th percentile."""
+    import numpy as np
+
+    # These thresholds match the metric network's mono sky postprocessor.
+    # The exported boolean sky mask uses a different threshold (0.5).
+    if sky_scores is None or depth.size <= 100_000:
+        return
+    sky = sky_scores.squeeze(0).float().cpu().numpy() >= 0.3
+    count = np.count_nonzero(sky)
+    if count > 10 and sky.size - count > 100_000:
+        depth[sky] = np.quantile(depth[~sky], 0.99)
+
+
+def _da3(path, device, size=504):
     import numpy as np
     import torch
-    from depth_anything_3.api import DepthAnything3
+    from depth_anything_3.cfg import create_object, load_config
+    from depth_anything_3.registry import MODEL_REGISTRY
+    from depth_anything_3.utils.io.input_processor import InputProcessor
+    from depth_anything_3.utils.io.output_processor import OutputProcessor
     from safetensors.torch import load_model
 
-    # Instantiate the installed metric preset. Do not interpret object paths in
-    # a snapshot config or use the Hub mixin's remote checkpoint fallback.
-    model = DepthAnything3(model_name="da3metric-large")
-    load_model(model, str(path / "model.safetensors"), strict=True)
-    model.to(device).eval()
+    # Use the installed network and processors directly. The high-level API
+    # imports exporters, including pycolmap's conflicting macOS OpenMP runtime.
+    # The official checkpoint prefixes network keys with "model.".
+    bundle = torch.nn.Module()
+    bundle.model = create_object(load_config(MODEL_REGISTRY["da3metric-large"]))
+    load_model(bundle, str(path / "model.safetensors"), strict=True)
+    model = bundle.model.to(device).eval()
+    prepare, decode = InputProcessor(), OutputProcessor()
+    precision = torch.bfloat16 if device == "cuda" and torch.cuda.is_bf16_supported() else torch.float16
 
     def predict(rgb, focal):
         h, w = rgb.shape[:2]
-        result = model.inference(image=[rgb], process_res=504, process_res_method="upper_bound_resize")
+        images, _, _ = prepare(
+            [rgb], process_res=size, process_res_method="upper_bound_resize", num_workers=1
+        )
+        # CPU half-precision matrix products can fall back to slow emulation.
+        with torch.autocast(device_type=device, dtype=precision, enabled=device != "cpu"):
+            output = model(images.to(device)[None].float(), export_feat_layers=[])
+        result = decode(output)
         depth = np.asarray(result.depth, dtype=np.float32)
         if depth.ndim != 3 or depth.shape[0] != 1 or min(depth.shape) < 1:
             raise ValueError("Expected one DA3 depth prediction")
@@ -157,6 +233,7 @@ def _da3(path, device):
             raise ValueError(
                 "DA3 prediction is already scaled. Expected DA3METRIC-LARGE canonical depth"
             )
+        _da3_stabilize_sky(depth, output.get("sky"))
         # DA3 rounds both dimensions to the encoder patch grid. Its documented
         # focal * depth / 300 uses the mean of fx and fy in that resized grid.
         _, ph, pw = depth.shape
@@ -174,14 +251,14 @@ def _da3(path, device):
 
 
 class _Predictor:
-    def __init__(self, model, path, device, focal_px):
+    def __init__(self, model, path, device, focal_px, size):
         import torch
 
         self.model = model
         self.device = _choose_device(torch, device)
         self.focal_px = float(focal_px) if focal_px is not None else None
         factory = {"depth-pro": _apple, "depth-pro-hf": _transformers, "da3-metric": _da3}
-        self._predict = factory[model](path, self.device)
+        self._predict = factory[model](path, self.device, **({"size": size} if size is not None else {}))
 
     def predict(self, rgb):
         import numpy as np
@@ -210,7 +287,7 @@ class _Predictor:
         )
 
 
-def create(model, path, device="auto", focal_px=None):
+def create(model, path, device="auto", focal_px=None, *, size=None):
     """Load once in an isolated depth worker. Keep the JSON protocol on stdout."""
     validate(model, path, device, focal_px)
     os.environ.update(
@@ -220,4 +297,4 @@ def create(model, path, device="auto", focal_px=None):
         TRANSFORMERS_OFFLINE="1",
     )
     with redirect_stdout(sys.stderr):
-        return _Predictor(model, Path(path).expanduser().resolve(strict=True), device, focal_px)
+        return _Predictor(model, Path(path).expanduser().resolve(strict=True), device, focal_px, size)

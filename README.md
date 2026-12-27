@@ -17,6 +17,9 @@ test the offline EXR workflow, and configure local scripting if requested.
 I want to choose external matte layers myself. Leave grades untouched.
 For metric depth, read guide depth and check my existing Z passes or
 approved local models. Test depth over MCP with a synthetic EXR first.
+For an RTX PRO 6000 Blackwell, read docs/blackwell.md and
+docs/blackwell-roto.md. Measure a pilot before choosing resolution or
+parallel jobs. Windows and CUDA settings still need hardware validation.
 Keep research-only Apple Depth Pro 2 weights out of client work.
 Test a planned solve, coverage anchors, motion evidence, a comparison GIF
 and verified PNG and EXR outputs.
@@ -297,6 +300,10 @@ Specify the actual camera space when container labels are incomplete or misleadi
 
 > $rotoisfun Add depth to this shot. Keep the original RGBA, give me foreground, midground and background controls, and compare the raw and processed depth at the moving edges.
 
+[**Six-model comparison**](docs/depth-benchmark.md) · [**RTX PRO 6000 Blackwell tuning**](docs/blackwell.md) · [High-resolution roto](docs/blackwell-roto.md) · [Windows setup](docs/depth-windows.md)
+
+**Start with the shot.** On four moving clips, Metric Video Depth Anything Small had the lowest average flicker and the strongest depth separation at eligible silhouettes. On nine indoor RGB-D frames, DA3 Metric Large had the lowest mean distance error, closely followed by MetricAnything. Those measurements are from an M3 Mac. **Windows and CUDA remain untested.**
+
 Use `depth` for a standalone pass, or add `depth_model` to a beauty job. Models see the same Rec.709 SDR image as the roto tools. Depth stays in meters, even in a half-float picture master.
 
 | EXR channel | Use |
@@ -304,6 +311,9 @@ Use `depth` for a standalone pass, or add `depth_model` to a beauty job. Models 
 | `Z` | Float32 camera-axis distance for depth effects |
 | `depth_raw.Z` | Float32 estimate before optional temporal filtering |
 | `depth_near.A`, `depth_mid.A`, `depth_far.A` | Soft distance bands with fixed thresholds across the shot |
+| `depth_candidate.A`, `depth_disagree.A` | Optional hard silhouette proposal and changed pixels when `depth_hint` names an independent matte |
+
+**Can depth help the roto?** On a deliberately loose aircraft matte the proposed contour raised overlap from 65.8% to 75.7%. With a tight starting mask it slipped from 93.4% to 93.1%. The worker keeps both versions. In the other direction, the matte gives the agent a subject distance range in QC. Forcing Z onto the mask increased average boundary error in all six tests, so the renderer preserves the depth.
 
 The [setup and model downloads](docs/depth.md) cover **Apple Depth Pro 2** S, B, L and H+ with joint video inference, original **Depth Pro** in PyTorch or Transformers, **Depth Anything 3 Metric Large** and existing Z EXRs. Apple restricts [Depth Pro 2 weights](https://github.com/apple-aiml-research/ml-depth-pro-2/blob/main/LICENSE_MODEL) to noncommercial research. For client work use an approved source such as a rendered Z pass, or evaluate [DA3 Metric Large](https://huggingface.co/depth-anything/DA3METRIC-LARGE) with calibrated focal length. No weights ship with rotoisfun.
 

@@ -43,12 +43,17 @@ The smoke test checks MCP discovery, EXR readback, linear coverage, OCIO RGB, tr
 
 ## Extend metric depth
 
+Use the [model comparison](../../docs/depth-benchmark.md), [Windows setup](../../docs/depth-windows.md), [Blackwell depth tuning](../../docs/blackwell.md) and [full-resolution roto recipes](../../docs/blackwell-roto.md). CUDA and Windows remain unverified. Confirm the installed GPU can execute kernels and test each worker environment independently. Record peak VRAM separately from host RAM. Report driver, torch build, checkpoint revision, actual grid, inference precision, batch size, cuts, range and end-to-end time. Keep VDA's 32-frame temporal head intact when changing encoder batches.
+
 Read `guide depth`. Keep checkpoints outside the repository in a trusted startup directory. Register a local model name in `models.json`, implement its local-only loader and meter calibration in `helpers/depth_models.py`, and declare its paths in `helpers/depth_job.py`. Use a fresh stream per cut for video models. Do not mix relative disparity with metric Z. Keep the two full float Z planes separate from graded RGB and linear mask packs. The Rust worker bundle is embedded at compile time. Rebuild and run the following in the selected grading environment.
 
 ```sh
 "$PY" -B -m unittest discover -s tests -p 'test_depth*.py'
 "$PY" -B skills/rotoisfun-dev/scripts/smoke_depth.py --bin target/release/rotoisfun
+"$PY" -B skills/rotoisfun-dev/scripts/smoke_depth.py --bin target/release/rotoisfun --hint
 ```
+
+The hint test needs OpenCV. It verifies source selection, metric percentiles, proposed changes and raw Z on disk, including a restricted channel export. For optional real-weight tests set `ROTOISFUN_TEST_VDA` and `ROTOISFUN_TEST_MA` to the respective checkpoint files, and `ROTOISFUN_TEST_V2` to the directory containing both metric Small checkpoints. Use [depth_hint_scores.py](scripts/depth_hint_scores.py) with registered sensor depth and [depth_video_scores.py](scripts/depth_video_scores.py) with motion and independent coverage references. Report regressions on tight mattes as well as improvements to loose ones. Keep experimental mask-to-depth adjustments out of the render path.
 
 The smoke test checks actual stdio MCP with seven synthetic frames and known Z. Supply `--model`, an appropriate `--device` and optional `--focal-px` to exercise approved installed weights. Inspect the shot at full resolution for accuracy. Separate contract checks from visual acceptance.
 

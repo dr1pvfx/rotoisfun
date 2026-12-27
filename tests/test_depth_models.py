@@ -81,6 +81,28 @@ class Preflight(Fixtures):
 
 @unittest.skipUnless(find_spec("torch") and find_spec("numpy"), "needs PyTorch and NumPy")
 class ModelAdapters(Fixtures):
+    def test_apple_patch_batches_keep_hooks_and_order(self):
+        import torch
+
+        enc = torch.nn.Module()
+        enc.patch_encoder = torch.nn.Identity()
+        enc.patch_encoder.patch_embed = "geometry"
+        sizes = []
+
+        def save_features(module, inputs, output):
+            sizes.append(len(output))
+            enc.backbone_highres_hook0 = output + 10
+            enc.backbone_highres_hook1 = output + 20
+
+        enc.patch_encoder.register_forward_hook(save_features)
+        adapters._apple_patch_batches(enc, torch)
+        tiles = torch.arange(24).reshape(12, 2)
+        torch.testing.assert_close(enc.patch_encoder(tiles), tiles)
+        self.assertEqual(sizes, [5, 5, 2])
+        self.assertEqual(enc.patch_encoder.patch_embed, "geometry")
+        torch.testing.assert_close(enc.backbone_highres_hook0, tiles + 10)
+        torch.testing.assert_close(enc.backbone_highres_hook1, tiles + 20)
+
     def test_apple_checkpoint_and_focal_tensor(self):
         import numpy as np
         import torch
@@ -127,6 +149,25 @@ class ModelAdapters(Fixtures):
             with self.assertRaisesRegex(ValueError, "positive finite"):
                 pred.predict(np.zeros((2, 3, 3), np.uint8))
 
+    def test_da3_sky_fill_uses_all_non_sky_pixels(self):
+        import numpy as np
+        import torch
+
+        sky = torch.zeros((1, 1, 280, 504))
+        sky[:, :, :60] = 0.3
+        depth = np.linspace(1, 20, 280 * 504, dtype=np.float32).reshape(1, 280, 504)
+        expected = np.quantile(depth[:, 60:], 0.99)
+        for random_fill in (18.2, 19.8):
+            frame = depth.copy()
+            frame[:, :60] = random_fill
+            adapters._da3_stabilize_sky(frame, sky)
+            np.testing.assert_array_equal(frame[:, 60:], depth[:, 60:])
+            np.testing.assert_allclose(frame[:, :60], expected)
+        # Smaller non-sky sets use upstream's exact percentile already.
+        small = depth[:, :, :350].copy()
+        adapters._da3_stabilize_sky(small, sky[:, :, :, :350])
+        np.testing.assert_array_equal(small, depth[:, :, :350])
+
     @unittest.skipUnless(find_spec("safetensors"), "needs safetensors")
     def test_da3_metric_scales_focal_to_resized_grid(self):
         import numpy as np
@@ -139,17 +180,31 @@ class ModelAdapters(Fixtures):
                 assert model_name == "da3metric-large"
                 self.register_buffer("constant", torch.tensor(3.0))
 
-            def inference(self, image, process_res, process_res_method):
-                assert image[0].shape == (100, 200, 3)
-                assert process_res_method == "upper_bound_resize"
-                return SimpleNamespace(depth=np.full((1, 42, 98), self.constant.item()), is_metric=0)
+            def forward(self, image, export_feat_layers):
+                assert image.shape == (1, 1, 3, 42, 98) and not export_feat_layers
+                return dict(depth=np.full((1, 42, 98), self.constant.item()), is_metric=0)
+
+        def prepare(image, process_res, process_res_method, num_workers):
+            assert image[0].shape == (100, 200, 3) and process_res == 504
+            assert process_res_method == "upper_bound_resize" and num_workers == 1
+            return torch.zeros((1, 3, 42, 98)), None, None
 
         self.snapshot(model_name="da3metric-large")
-        save_model(Metric("da3metric-large"), str(self.root / "model.safetensors"))
-        dep = SimpleNamespace(DepthAnything3=Metric)
-        with patch.dict(sys.modules, {"depth_anything_3.api": dep}), patch.object(
-            adapters, "find_spec", return_value=True
-        ):
+        bundle = torch.nn.Module()
+        bundle.model = Metric("da3metric-large")
+        save_model(bundle, str(self.root / "model.safetensors"))
+        mods = {
+            "depth_anything_3.api": None,
+            "depth_anything_3.cfg": SimpleNamespace(create_object=Metric, load_config=lambda name: name),
+            "depth_anything_3.registry": SimpleNamespace(
+                MODEL_REGISTRY={"da3metric-large": "da3metric-large"}
+            ),
+            "depth_anything_3.utils.io.input_processor": SimpleNamespace(InputProcessor=lambda: prepare),
+            "depth_anything_3.utils.io.output_processor": SimpleNamespace(
+                OutputProcessor=lambda: lambda out: SimpleNamespace(**out)
+            ),
+        }
+        with patch.dict(sys.modules, mods), patch.object(adapters, "find_spec", return_value=True):
             pred = adapters.create("da3-metric", self.root, "cpu", focal_px=200)
             z, info = pred.predict(np.zeros((100, 200, 3), np.uint8))
             self.assertEqual(z.shape, (100, 200))
