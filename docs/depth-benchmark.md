@@ -32,7 +32,21 @@ Four clips × 16 consecutive frames. Each clip counts equally. Predictions are r
 
 - **Flicker** measures the absolute difference between current log Z and the mean of the two motion-warped neighbors, multiplied by 100. DIS optical flow must pass a one-pixel round trip, RGB and alpha consistency tests and a border exclusion. There were 11,310,281 eligible samples per model. True acceleration and flow errors still contribute. A flat depth map would score perfectly on this measure alone.
 - **Edge recall** tests whether the outside Z is more than 5% farther than the inside Z at ±3 pixels along a matte normal. Each model saw 21,094 eligible pairs, with foreground coverage ≥0.9 and background ≤0.1. This assumes a nearer subject and excludes many fine strands. It cannot measure false edges or final hair quality.
-- **Variation matters.** DA3 flicker was slightly lower than VDA on both portraits. VDA did better on the aircraft and wildlife shots. V2 Indoor detected 99.3% of aircraft boundary pairs and only 8.2% on wildlife. VDA's 16-frame shots used a padded 32-frame window. Test longer transitions separately. A 53-frame CPU regression compares streamed results to the upstream batch implementation, including overlap and final flush.
+
+### Results by shot
+
+Each cell shows **flicker ↓ / edge recall ↑** at the model settings above. Compare both values on the same row before choosing a model.
+
+| Shot | VDA Small | DA3 Metric | V2 Indoor | V2 Outdoor |
+| --- | ---: | ---: | ---: | ---: |
+| Daylight curls | 0.87% / 99.87% | 0.77% / 98.89% | 0.75% / 99.52% | 0.86% / 98.81% |
+| Studio portrait | 0.82% / 99.87% | 0.78% / 96.56% | 1.20% / 99.80% | 1.15% / 99.34% |
+| Aircraft | 1.07% / 98.93% | 1.67% / 70.12% | 1.19% / 99.28% | 5.27% / 98.42% |
+| Wildlife | 0.33% / 67.72% | 1.78% / 65.88% | 6.02% / 8.15% | 2.49% / 0.00% |
+
+DA3 flickered slightly less than VDA on both portraits. VDA kept more depth separation at the studio silhouette. On the aircraft, V2 Indoor had the highest edge recall. On wildlife it missed most boundary pairs. Include both easy and difficult edges in a [Blackwell pilot](blackwell.md#pilot-validation-checklist).
+
+VDA's 16-frame shots used a padded 32-frame window. Test longer transitions separately. A 53-frame CPU regression compares streamed results to the upstream batch implementation, including overlap and final flush.
 
 ## Does guidance help in either direction?
 

@@ -49,6 +49,16 @@ Omit VDA-only options for every other model. DA3 takes a long-side target, VDA a
 3. **Storage.** An 8K UHD frame has 33,177,600 pixels. Two float Z planes require about 253 MiB before compression. Half RGBA adds 253 MiB. Each half mask adds about 63 MiB. At 4K UHD these figures divide by four. Use dry-run `raw_bytes`, fast local scratch and a short masks-only test before a full source render. Use `mode:"source"` and `bits:32` when preserving float samples is essential.
 4. **Sessions.** Benchmark one job first. Test two independent shots only if both measured peaks plus other clients and headroom fit. Compare combined frames per second, decode time and EXR throughput. Each worker may load its own weights. Preserve sequence order, model state and cut resets inside a shot. The server queue limits jobs, without reserving VRAM.
 
+### Pilot validation checklist
+
+Keep the output directory and this record for each run. The [Mac results by shot](depth-benchmark.md#results-by-shot) illustrate why the clip matters. Measure the Blackwell results on the workstation.
+
+- [ ] Record the commit, GPU, driver, torch build and checkpoint revision. Confirm the worker uses CUDA.
+- [ ] Lock the source frames, lens, image transform, matte and preview range for every comparison.
+- [ ] Record the actual network grid from QC, precision, encoder batch, peak VRAM and elapsed time per delivered frame.
+- [ ] Compare the same moving edges and window transitions at delivery resolution. Note any scale drift, lost detail or chatter.
+- [ ] Reopen the EXRs and verify both float Z planes and the original selection if supplied. In source mode also compare the decoded RGBA against the input. Check the proposal against the original before accepting changes.
+
 ## Current model choices
 
 - [Metric Video Depth Anything Small](https://github.com/DepthAnything/Video-Depth-Anything) is the video baseline tested here. Its upstream default is 518. The small weights list Apache 2.0. Base and Large have different terms and are outside this adapter. On the Mac aircraft pilot the 518 run consumed much more memory and the proposal lost 1.2 IoU points compared with 322.
