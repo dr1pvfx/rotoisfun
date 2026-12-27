@@ -2,6 +2,8 @@
 
 Start with the brief. Identify the master silhouette, which splits must add back to it, which may overlap, and when each should disappear. Keep a versioned copy before corrections. Use the same frame range, samples and shutter as delivery. The examples use eight samples across half a frame. The default is one sample. [Raster mattes hold through the shutter](format.md).
 
+Use [guide practice](../skills/rotoisfun/references/roto-practice.md) on every delivered plane and the merge. Compare the sharp pose, shutter result and convolved edge with the original. Check the 10%, 50% and 90% positions, lead and trail, faint tips and interior density at matched resolution. A good center offset can hide completely wrong edge widths. Use one sample and zero added shutter for raster-only finals. Recheck the exported masks under strong corrections in both directions. Fix and recheck any visible mismatch before release.
+
 ## 1. Scan every channel
 
 Call MCP `matte_check` with these arguments, or run the CLI equivalent. MCP uses snake_case for options such as `plate_edges` and `small_pixels`.

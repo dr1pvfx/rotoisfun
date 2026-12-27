@@ -4,6 +4,12 @@
 
 This route makes raster mattes directly. It needs no spline project. The general default includes original RGBA. For this masks-only request set `mode:"masks"` on both preflight and render. Each sequence carries named **linear coverage** such as `skin.A` and `hair.A`. The controls are useful for secondary corrections. They may overlap and combine people. There are no hashed object IDs or Cryptomatte manifests. For separate actors or objects, supply individual mattes.
 
+## Check the key under a grade
+
+Apply [guide practice](../skills/rotoisfun/references/roto-practice.md) to every requested plane, including automatic selections. Compare the original with a strong light, dark and saturation change through each key and its inverse on a private preview. Play the full cut and step through fast moves, occlusions, focus pulls and split boundaries at 1:1. Look for an untreated outline, spill onto the background, doubled trails or softness that pulses. Check the named EXR planes again after packing. Keep test grades and work layers private.
+
+`grade_prep` carries supplied coverage inside the active aperture. It cannot infer missing shutter trails or lens defocus. If a matte fails, use the [finishing recipes](../skills/rotoisfun/references/tools.md#match-shutter-and-defocus) in `guide tools` to repair that source. For example, match a tire's silhouette to hub travel and its tread to rotation before packing. Preserve soft detail that already matches. Use [custom masks](#supply-existing-mattes) with exact source mapping and avoid duplicate preset names. Withhold affected finals and links until the corrected planes pass.
+
 ## One-time setup
 
 Use Python 3.10+ with NumPy, OpenImageIO and OpenColorIO in a dedicated environment. Movies also need FFmpeg and ffprobe on PATH. The [beauty model guide](grade-beauty.md) has direct downloads and setup. The `custom` preset needs no inference packages or weights. Use [local Resolve scripting](resolve.md) for a live conform or link. Keep the optional Resolve interpreter separate if required.

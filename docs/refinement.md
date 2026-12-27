@@ -65,7 +65,7 @@ rotoisfun matte-check review/v1/refined.roto --all --compact
 - [SAM 2.1](sam.md) accepts boxes, labeled clicks, corrective keyframes or a seed mask. Example for a tracked vector prompt is `"selector":{"helper":"sam2","seed":"rough","options":{"frame":1014}}`. A keyframe referring to this raster uses `"mask":"seed"`. For independent solves use `"manual":true` in options with matching box or click keyframes. This interpolates prompts linearly. Automatic video propagation is the default.
 - All helper blocks accept `crop:[left,top,width,height]` plus integer `padding` up to 4096 px, clipped to the plate. Enter prompts relative to the **padded** crop. Keep moving objects inside throughout. A cropped selector is empty outside its crop. A cropped refiner has no vote there. Optional `srgb:true` applies a linear-to-sRGB transfer to the RGB8 inference proxy only. Leave it off on display-coded footage. Supply a suitable viewing transform for log/HDR sources.
 - `cuts` lists first frames of new shots after the range start. `absent` lists ordered inclusive intervals, e.g. `[[1011,1012],[1016,1016]]`. Each breaks model and stabilization history. Absent frames remain clear even after compositing. Split tracks at boundaries. With SAM 2 keyframes, provide prompts in each visible segment. A single explicit reference frame requires one visible segment. Recheck identity after every cut.
-- `samples` (1–256) and `shutter` (frames, default 0.5) affect the rendered vectors. Raster coverage is already exposed. Use one sample for a baked input.
+- `samples` (1–256, default 1) and `shutter` (frames, default 0.5) affect the rendered vectors. Rasters hold through exposure. A binary selector needs a sampled contour or soft plate detail to recover missing motion. Preserve existing exposed alpha with a `raw` pass. Use one sample and zero shutter for a raster-only input.
 
 ## 2. Prepare the input
 
@@ -104,6 +104,8 @@ For `guided` and `native`, the optional `smooth` object accepts `radius` (0–16
 - Use [ViTMatte](vitmatte.md), [MEMatte](mematte.md), a registered executable or a [trimap-enabled ComfyUI or HTTP profile](backends.md). Check `models`. The pipeline binds `options.trimap` internally. Keep model code, checkpoints and credentials outside the shot. Verify approval for transmission, storage and cost before a network run.
 
 ## 4. Finish and stabilize
+
+Use [guide practice](../skills/rotoisfun/references/roto-practice.md#match-lens-defocus-with-convolution) to measure the missing optical response separately from motion. The [examples in guide tools](../skills/rotoisfun/references/tools.md#match-shutter-and-defocus) cover a sampled spline, a fused raster and a measured lens kernel. Use one optical treatment per edge. A final holdout is applied after this stage and needs its own correct edge.
 
 `finish` applies a luminance-guided filter (`guided_radius` 0–48 px, `epsilon` 0.000001–0.1), Gaussian `feather` (sigma 0–100 px, fast approximation above 6), subpixel `offset` [right, down] in ±100 px, then output levels. Both sets of levels require 0 ≤ black < white ≤ 1 and gamma 0.1–10. Defaults are 0, 1 and 1.
 

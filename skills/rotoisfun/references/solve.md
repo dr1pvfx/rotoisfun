@@ -26,6 +26,12 @@ Split at method changes with `first` and `last`. Use separate prompts for each v
 
 For a finished candidate, use `settings.anchors` to test actual coverage at key points. A failed bound raises `anchor_mismatch`. Read `solve.anchors.samples` before accepting the result. A still or pair returns `temporal_range:false`. It has no three-frame evidence. See `guide matte-qc`.
 
+## Set exposure before solving
+
+Follow [guide practice](roto-practice.md#motion-blur) for each target. `solve` defaults to a sharp instant. For live moving vectors set both fields explicitly, for example `"settings":{"samples":32,"shutter":0.5}` only for a verified half-frame exposure with sufficient samples. Inspect a fast edge after any native or model pass. A hard selector still needs soft coverage. Sampling a raster alone cannot supply it.
+
+Check `solve.candidate` and `solve.channel` at one sample and zero shutter. If focus is short, use [guide tools](tools.md#match-shutter-and-defocus) for a raw `refine` pass or measured convolution on the chosen layer. Keep `finish` out of `solve.settings`. A later finish changes the candidate. Repeat anchors, edge, temporal and split checks on that new result and use it in place of the earlier bake.
+
 ## Run a planned solve
 
 Example for a previously reviewed 1080p shot. Replace the paths, revision, target, reference and coordinates. Choose a clear, representative pose. Use positive clicks on the intended subject and negative clicks on nearby distractors. Never use these numbers as shot defaults.

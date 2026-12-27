@@ -29,11 +29,15 @@ Use [`refine`](tools.md#refine-one-target) or `guide refinement` for one target 
 
 Compare these tests on the same frames. Add temporal correction only after confirming chatter against the plate. A stable edge in the wrong place needs a new guide or track. Use separate jobs if the subject or required processing changes across a cut.
 
+For each target choose a slow reference, fastest edge and crossing. Include a focus pull if present. Use the existing `blur` risk and `note` to distinguish observed shutter trails, lens softness and coverage already present. Record the evidence for the shutter, planned defocus and difficult frames in the work notes. Apply [guide practice](roto-practice.md#separate-focus-motion-and-coverage) to every split and its merge even if the scanner reports an easy frame.
+
 ## Match the tool to each edge
 
 ### Rigid body, painted metal and wheels
 
 Draw a few Bézier arcs through persistent landmarks. Probe seams, grille corners or trim with `track_points`. Dry-run `track` with `similarity` for uniform motion, `auto` when unsure, or `planar` for one textured plane turning in perspective. Mask out [moving reflections and shadows](https://borisfx.com/videos/mocha-tips-avoid-reflections-and-shadows/) with `exclude`. If the plane tracks but the silhouette changes, key the contour separately. Split body, mirrors, tires and rotating spokes. Preserve openings. Use soft raster coverage for spokes that merge into a blur.
+
+Plan [tire travel and wheel rotation](roto-practice.md#tires-rims-and-spokes) independently. Check the arch, tire contact, outer sidewall, rim and spoke gaps against the same shutter. Track front and rear wheels separately when steering or depth changes their projected motion or focus.
 
 ### Glass and reflections
 

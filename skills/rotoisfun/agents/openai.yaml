@@ -1,4 +1,4 @@
 interface:
   display_name: "Rotoisfun"
-  short_description: "Classify every frame, plan each matte and review the roto"
-  default_prompt: "Use $rotoisfun to review every frame, choose tools for each target and deliver checked mattes and an editable project."
+  short_description: "Match motion and focus on VFX and grading mattes"
+  default_prompt: "Use $rotoisfun to review every frame, match motion blur and defocus to the plate, and deliver only the requested, verified mattes."

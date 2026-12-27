@@ -4,6 +4,8 @@ For multiple passes, tracked selectors, automatic trimap handoff, edge stabiliza
 
 Use `fuse` when two tools agree on **who to keep** but disagree on the boundary. A tracked spline or segmentation can identify the actor while a matting model estimates partial coverage through curls, fabric and motion blur. Simply adding the mattes would increase density wherever they overlap.
 
+First [match motion and focus](../skills/rotoisfun/references/roto-practice.md#finish-shapes-ml-and-merged-mattes) with `guide practice`. Sample live curves at the measured shutter. Build interacting vector holdouts on their channel before exposure averaging. Fusion operates on rendered planes. Inspect both tails of the merged edge and every occlusion. Preserve the existing soft response or apply only the missing defocus using [guide tools](../skills/rotoisfun/references/tools.md#match-shutter-and-defocus). Check the baked `fused` plane at one sample and zero additional shutter.
+
 ## Choose a source for each decision
 
 | Input channel | What to use | How it affects the result |

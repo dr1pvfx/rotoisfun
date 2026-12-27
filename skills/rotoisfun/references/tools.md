@@ -127,7 +127,7 @@ For example, the following recipe mixes a second soft estimate named `key`, refi
 
 Use `cuts` for first frames after cuts and ordered inclusive `absent` pairs for complete disappearance. A pin keeps the finished alpha during stabilization. Final composites still apply in list order, except on absent frames.
 
-For measured changes in defocus, try `"finish_keys":[{"frame":1010,"finish":{"feather":0.3}},{"frame":1018,"finish":{"feather":1.2}}]`. Finish settings interpolate linearly. Set all desired controls at each key. Omitted controls use defaults. Feather is Gaussian sigma in pixels. Match motion blur separately with recipe `samples` and `shutter` when rendering moving splines.
+For motion and lens matching use the [finishing recipes](#match-shutter-and-defocus) below before approving any bake.
 
 **Diagnose the first bad stage.** Inspect `report.json` and the per-frame rows in `frames.jsonl`. Preview a named channel in `stages.roto`. Its combined alpha contains diagnostic layers.
 
@@ -149,20 +149,70 @@ Use `guide fusion` for the full contract. On a working copy, keep each input on 
 
 For ViTMatte first use `trimap_only:true` and omit `detail`. Attach the resulting `trimap.####.png` as a disabled luma raster named `guide`, spanning every frame. Run registered helper `vitmatte` via `assist` with `options:{"trimap":"guide"}` into a separate detail channel. Then fuse that channel with the original selector.
 
+## Match shutter and defocus
+
+Read [guide practice](roto-practice.md#motion-blur) first. The numbers here illustrate a linked plate with real handles, a moving `tire` channel and five visible test frames. Replace every setting with plate evidence. Use fresh outputs. Choose **one** route for each boundary.
+
+| Input to the operation | Where to set exposure |
+| --- | --- |
+| Live vectors, including new moving corrections on a raster | Set both `samples` and `shutter` in `solve.settings` or `refine.recipe`, or at top level for `fuse`, `preview`, `matte_check`, `qc` and `render`. Use the same values wherever those live curves are evaluated. The planned solve defaults to 1 sample and 0 shutter. |
+| Raster only, including a solved or fused sequence | Use `"samples":1,"shutter":0`. Raster pixels are held even at higher settings. If missing motion, go back to curves or recover plate detail within a trimap. |
+| Multiple planes requiring different focus or timing | Finish separately. Attach only the approved bakes to a clean project with original geometry and timing. Verify the merged edge and every split. |
+
+**Animated shapes with Gaussian defocus.** Inspect the instantaneous pose and integrated motion first. This example assumes 24 fps, 1/48 s, converged sampling and a measured residual sigma of 1.5 px. The `raw` pass preserves the fractional shutter ramp. The default guided pass can change it.
+
+```sh
+rotoisfun preview wheel.roto --channel tire --frame 1003 --view edges --max 0 --samples 1 --shutter 0 --output pose.png
+rotoisfun preview wheel.roto --channel tire --frame 1003 --view edges --max 0 --samples 48 --shutter 0.5 --output exposure.png
+rotoisfun refine wheel.roto --base tire --first 1001 --last 1005 --output work/tire \
+  --json '{"passes":[{"mode":"raw"}],"samples":48,"shutter":0.5,"finish":{"feather":1.5}}'
+```
+
+In MCP pass the inner JSON as `recipe` to `refine`. Only `refine` accepts `finish` and `finish_keys`. The `feather` there is Gaussian sigma in plate pixels (0–100, approximated above 6). Shape feather is a transition width. Trimap `pre_blur` affects guide construction. For a focus pull, set the start value in `finish` and add e.g. `"finish_keys":[{"frame":1003,"finish":{"feather":1.1}},{"frame":1005,"finish":{"feather":0.4}}]`. Keys interpolate linearly as full snapshots with neutral defaults for omitted fields. Compare the intermediate frames. Finish runs before stabilization and final composites.
+
+**ML, key or mixed solve.** Compare against the untreated result first. For an approved bake skip straight to QC. For a measured residual only, run `refine` on `solve.candidate` with `--base` set to the returned `solve.channel` (`final` or `repair`), or on `fused.roto` with `--base fused`. Use the actual bake range. This example assumes the entire fused layer needs 0.6 px more Gaussian softness.
+
+```sh
+rotoisfun refine work/mix/fused.roto --base fused --first 1001 --last 1005 --output work/focus \
+  --json '{"passes":[{"mode":"raw"}],"samples":1,"shutter":0,"finish":{"feather":0.6}}'
+```
+
+**Measured lens kernel.** For shaped bokeh, start from a motion-matched PNG16 luma sequence without the Gaussian finish above. Use `solve.candidate_source`, `fuse` output `matte.####.png`, `refine` output `final/matte.####.png` or a `render --format png-splits` channel. The [local skill script](../scripts/convolve_matte.py) needs Python with NumPy and OpenCV. It runs outside MCP. Use the actual skill path or [host Convolve](roto-practice.md#match-lens-defocus-with-convolution) when the script is unavailable.
+
+Save the measured PSF as an odd-height, odd-width JSON matrix of finite nonnegative numbers in observed image orientation. The center pixel is the origin. Use one fixed response per run. A unit impulse `[[0,0,0],[0,1,0],[0,0,0]]` should return the input unchanged. The script normalizes the weights and preserves asymmetry. Check `kernel_centroid_offset_px` for unwanted shifts. Borders repeat the outer pixel. Supply overscan and crop afterward where that assumption fails.
+
+```sh
+python3 "${CODEX_HOME:-$HOME/.codex}/skills/rotoisfun/scripts/convolve_matte.py" \
+  --source 'work/exposed/tire/matte.####.png' --first 1001 --last 1005 \
+  --kernel psf.json --output work/tire-focus
+```
+
+**Return to the shot.** Use the [raster edit](#use-soft-coverage) with `component:"luma"` and the selected sequence, e.g. `work/tire-focus/matte.####.png`. Give the clean delivery project the requested split names. Keep controls and prior versions separate. For a grading inventory, a matching entry is `"masks":{"tire":{"source":"work/tire-focus/matte.####.png","first":1001}}` relative to the conform. Follow `guide grading` to map the first exported source frame.
+
+**Protect the master.** For a tire nested in a car, test `rotoisfun matte-check shot.roto --channel tire --compare car` with the delivery exposure. Keep `car` as the master. Even two approved 50% edges produce 75% in the automatic `alpha` union. Grade through the named `car.A` and `tire.A` planes. If main A must equal the car, render a separate matte with `--channel car` and leave `source_rgba` off. For a requested additive partition, derive a remainder on the exposed master with a raw `refine` pass and `"composite":[{"op":"subtract","channel":"tire"}]` after containment passes. The project shape mode `subtract` is a holdout and gives a different result.
+
+Review the chosen bake, including its **actual** first and last frames. For the first example, run the following before assembling splits. Repeat on the delivery project using its channel names, then inspect the graded result.
+
+```sh
+rotoisfun matte-check work/tire/refined.roto --first 1001 --last 1005 --all --compact --samples 1 --shutter 0
+rotoisfun qc work/tire/refined.roto --first 1001 --last 1005 --channel final --motion-aware --samples 1 --shutter 0
+rotoisfun preview work/tire/refined.roto --frame 1003 --channel final --view edges --max 0 --samples 1 --shutter 0 --output focus.png
+```
+
 ## Face cleanup and projection
 
 Read `guide surface` and `models.surface_solvers`. Call `surface` with `{"project":"shot.roto","solver":"gnm","reference":1007,"channel":"skin","atlas":1024,"output":"fit-v1"}` using an actual visible-skin channel and clear reference pose. A registered MediaPipe solver gives an orthographic proxy. Use `mesh` instead of `solver` to reuse solved JSON. Check `manifest.json`, projection over the plate, UV seams, blinks and occlusions. Surface EXRs contain signed RGB normals, A coverage, Z depth, uv.RG and st.RG reference coordinates. Mask projection by `min(A, st.B)`. Keep data linear. The camera matches this face solve and does not establish a world-space camera track.
 
 ## Inspect matte quality
 
-Call MCP `guide` with `{"section":"matte-qc"}` for the professional review workflow. A small first call is `matte_check` with `{"project":"shot.roto","all":true,"compact":true,"samples":8,"shutter":0.5}`. Check individual channels, including those hidden by opaque layers.
+Call MCP `guide` with `{"section":"matte-qc"}` for the professional review workflow. The QC and handoff examples assume live vectors and a tested half-frame shutter. Substitute the actual exposure. A small first call is `matte_check` with `{"project":"shot.roto","all":true,"compact":true,"samples":8,"shutter":0.5}`. Check individual channels, including those hidden by opaque layers.
 
 ```sh
 rotoisfun matte-check shot.roto --all --compact --samples 8 --shutter 0.5
-rotoisfun matte-check shot.roto --channel hair --first 1006 --last 1006 --plate-edges --samples 8
-rotoisfun preview shot.roto --channel hair --frame 1006 --view edges --crop 120 90 300 180 --max 0 --samples 8 --output edge.png
-rotoisfun matte-check shot.roto --channel eyes --compare face --samples 8
-rotoisfun matte-check shot.roto --channel alpha --parts hair --parts clothing --parts skin --samples 8
+rotoisfun matte-check shot.roto --channel hair --first 1006 --last 1006 --plate-edges --samples 8 --shutter 0.5
+rotoisfun preview shot.roto --channel hair --frame 1006 --view edges --crop 120 90 300 180 --max 0 --samples 8 --shutter 0.5 --output edge.png
+rotoisfun matte-check shot.roto --channel eyes --compare face --samples 8 --shutter 0.5
+rotoisfun matte-check shot.roto --channel person --parts hair --parts clothing --parts skin --samples 8 --shutter 0.5
 ```
 
 For a nested split check `comparison.metrics.extra_pixels.max` and inspect the peak with `overlap`. For a partition check `reconstruction.metrics.max_error`. Leave nested features out of the sum. Use `--reference old.roto` and `preview --view difference` to see the direction and location of changes. Specify `crop` as a full-plate [left, top, width, height] array in MCP. The returned origin plus scaled preview coordinates maps back to the full plate.
