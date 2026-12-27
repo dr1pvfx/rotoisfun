@@ -16,7 +16,10 @@ use std::{
 
 #[derive(Args, Default)]
 pub struct Options {
-    /// Grading and plate prep interpreter. Defaults to ROTOISFUN_GRADE_PYTHON or --ocio-python.
+    /// Trusted Blender executable for native matchmove .blend and .abc export.
+    #[arg(long, global = true)]
+    blender: Option<PathBuf>,
+    /// Grading, plate prep, matchmove and HDRI interpreter. Defaults to ROTOISFUN_GRADE_PYTHON or --ocio-python.
     #[arg(long, global = true)]
     grade_python: Option<PathBuf>,
     /// Trusted local grading models. See guide grading.
@@ -37,6 +40,13 @@ pub struct Options {
 }
 static OPTIONS: OnceLock<Options> = OnceLock::new();
 pub fn register(mut opts: Options) -> Result<()> {
+    if opts.blender.is_none() {
+        opts.blender = std::env::var_os("ROTOISFUN_BLENDER").map(PathBuf::from);
+    }
+    if let Some(bin) = &mut opts.blender {
+        *bin = bin.canonicalize().context("locating Blender executable")?;
+        ensure!(bin.is_file(), "expected Blender executable");
+    }
     if opts.grade_python.is_none() {
         opts.grade_python = std::env::var_os("ROTOISFUN_GRADE_PYTHON").map(PathBuf::from);
     }
@@ -404,6 +414,10 @@ fn runtime(script_dir: &Path, script: &str) -> Result<Command> {
     if let Some(p) = &opts.depth_models {
         cmd.env("ROTOISFUN_DEPTH_MODELS", p);
     }
+    cmd.env_remove("ROTOISFUN_BLENDER");
+    if let Some(p) = &opts.blender {
+        cmd.env("ROTOISFUN_BLENDER", p);
+    }
     Ok(cmd)
 }
 
@@ -470,6 +484,7 @@ pub(crate) enum Worker {
     Grading,
     Plate,
     Hdri,
+    Matchmove,
 }
 
 impl Worker {
@@ -487,6 +502,7 @@ impl Worker {
         let (script, kind, guide) = match self {
             Self::Grading => ("grade_prep.py", "grading", "grading"),
             Self::Plate => ("plate_prep.py", "plate", "denoise"),
+            Self::Matchmove => ("matchmove.py", "matchmove", "matchmove"),
             Self::Hdri => ("hdri.py", "HDRI", "hdri"),
         };
         let mut cmd = runtime(directory, script)?;

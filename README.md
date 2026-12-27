@@ -16,6 +16,8 @@ original RGB and alpha for delivery. Only convert the master on request.
 For Resolve grade prep, read guide grading, set up my local models,
 test the offline EXR workflow, and configure local scripting if requested.
 I want to choose external matte layers myself. Leave grades untouched.
+For a camera solve, read guide matchmove, ask about lens and scale evidence,
+and run the MCP camera smoke test. Use Blender for .blend and .abc if installed.
 For metric depth, read guide depth and check my existing Z passes or
 approved local models. Test depth over MCP with a synthetic EXR first.
 For an RTX PRO 6000 Blackwell, read docs/blackwell.md and
@@ -49,6 +51,7 @@ or inference. Tell me what passed and what still needs setup.
   <a href="#portrait-studies">Portraits</a> &nbsp;·&nbsp;
   <a href="#staged-refinement">Refinement</a> &nbsp;·&nbsp;
   <a href="#combining-model-outputs">Fusion</a> &nbsp;·&nbsp;
+  <a href="#camera-tracking-and-reconstruction">Matchmove</a> &nbsp;·&nbsp;
   <a href="#face-projection-and-relighting">Face 3D</a> &nbsp;·&nbsp;
   <a href="#hdri-lighting">HDRI lighting</a> &nbsp;·&nbsp;
   <a href="#resolve-grading-prep">Resolve grading prep</a> &nbsp;·&nbsp;
@@ -277,7 +280,7 @@ rotoisfun surface shot.roto --mesh head.json --reference 1035 \
   --channel skin --atlas 1024 --obj --output review/face
 ```
 
-For the daylight example we ran Google's small GLR landmark model, PnP initialization and temporal fitting with 120 steps per stage. The median of frame-level landmark errors was **1.42 px**. The [surface guide](docs/surface.md) explains the camera estimate, channel conventions, UV cleanup and validation. The projection is relative to the head. It cannot recover an independent world camera track.
+For the daylight example we ran Google's small GLR landmark model, PnP initialization and temporal fitting with 120 steps per stage. The median of frame-level landmark errors was **1.42 px**. The [surface guide](docs/surface.md) explains the camera estimate, channel conventions, UV cleanup and validation. The projection is relative to the head. For a world camera track, use [matchmove](#camera-tracking-and-reconstruction) on the static background.
 
 ## Rec.709 for the models, original pixels for the grade
 
@@ -313,6 +316,26 @@ rotoisfun regrain --source 'prep-v1/clean/clean.####.exr' \
 ```
 
 [Artist skill](skills/rotoisfun-denoise/SKILL.md) · [Neural comparison and smoke tests](skills/rotoisfun-dev/SKILL.md#test-technical-denoise)
+
+## Camera tracking and reconstruction
+
+> $rotoisfun Track this shot for a set extension. Hold the car out of the camera solve, track it separately as a rigid object, and give me a clean road, the projected set, both lens maps and a Blender scene. Check the camera against the measured depth.
+
+![Synthetic camera dolly with the source, moving car holdout, reconstructed clean road and a Cycles render from the exported Blender scene](docs/images/matchmove.gif)
+
+**The same matte does three jobs.** It protects the camera solve from the moving car, reveals where to search neighboring frames for road texture, and isolates the car's own motion. In this ten-frame MCP test, the camera moved 45 cm. Maximum camera-center error was 4.35 mm and all 5,262 excluded pixels at the reference frame were visible elsewhere. The lower right shows a render from the exported `.blend`.
+
+[**Matchmove guide**](docs/matchmove.md) · [**Run the synthetic test**](skills/rotoisfun-dev/scripts/smoke_matchmove.py) · [**Measure against motion capture**](skills/rotoisfun-dev/scripts/benchmark_matchmove.py)
+
+Use `matchmove` with `dry_run: true`, then `submit_matchmove` and `solve_status`. Supply raw-gate Z, a local metric depth model, or a shot with enough parallax. Use a known baseline for metric scale without Z. Calibrate spherical or anamorphic optics from a checkerboard or measured coordinates, and key lens states when focus or zoom changes. The worker fits a common overscan gate and exports float undistort and redistort STMaps.
+
+| What to open | What you get |
+| --- | --- |
+| `review.png`, `report.json`, `solution.json` | Residuals, scale evidence, intrinsic matrix and per-frame poses |
+| `projections/` | Textured surfaces, clean plate, coverage, recovered pixels and unresolved holes |
+| `.blend`, `.abc`, `.usda`, `.nk`, `.obj`, two `.py` loaders | Animated camera and scene handoffs, including Houdini Solaris and Blender. OBJ is static geometry. |
+
+On 70 calibrated [TUM office frames](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download), camera-center RMS error measured **6.66 mm** with sensor depth and **8.86 mm** with image tracks and measured endpoint scale. Check your own plate for drift. Actor meshes cover observed surfaces. A fully rigged human, a hidden car interior and texture behind a permanently occluded wall need additional assets. The Nuke and Houdini scripts still need in-host validation.
 
 ## HDRI lighting
 

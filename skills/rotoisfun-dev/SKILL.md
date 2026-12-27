@@ -1,6 +1,6 @@
 ---
 name: rotoisfun-dev
-description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, HDRI lighting, metric depth, Resolve clip matte linking, grading EXRs, technical denoise and regrain, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
+description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, camera tracking, lens calibration, 3D scene export, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, HDRI lighting, metric depth, Resolve clip matte linking, grading EXRs, technical denoise and regrain, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
 ---
 
 # Develop rotoisfun
@@ -26,6 +26,19 @@ For managed sequences read `guide color` or `docs/color.md`. Install OpenImageIO
 
 4. Use the user's preferred backend. If the choice is unknown, complete the offline build first and offer the relevant options. Ask only for missing decisions such as a workflow, provider or permitted shot directory. Keep credentials in the user's secret store. Never ask for tokens in chat.
 5. Follow [client setup](references/client.md) to connect the requested agent and verify discovery from that client. For a CLI-only install, use the exact tested executable. If a separate PATH install is wanted, `cargo install --locked --path .` builds an independent copy. Check existing installations first and verify the resulting path with the same smoke test.
+
+## Set up and validate matchmove
+
+Read `guide matchmove` or [the tracking and export guide](../../docs/matchmove.md). Install NumPy, OpenCV, SciPy, OpenImageIO and OpenColorIO in the grading interpreter. Check imports under `python -I`. Only the operator sets `--blender` or `ROTOISFUN_BLENDER`. Keep checkpoints, DCC installations, ROS bags and generated deliveries outside git. Verify on local synthetic data before opening client plates.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p 'test_mm_*.py'
+"$PY" -B skills/rotoisfun-dev/scripts/smoke_matchmove.py --bin "$BIN"
+```
+
+Set `ROTOISFUN_TEST_BLENDER` to an executable for native round-trip tests and add `--blender "$ROTOISFUN_TEST_BLENDER"` to the smoke script for all seven formats. Add `--render` to check the animated car and disocclusions across every frame in Cycles. To measure against mocap, pass a local `rgbd_dataset_freiburg3_long_office_household.bag` or its first 48 MiB and a fresh destination to `benchmark_matchmove.py BAG DIR --bin "$BIN"`. Review both depth and measured-baseline results. Run Nuke and Houdini checks separately when hosts are available.
+
+Modify argument/schema and project-mask handling in `src/matchmove.rs`. Keep the script bundle private and use the shared grade runtime. The worker in `helpers/matchmove.py` orchestrates `mm_lens.py`, `mm_camera.py`, `mm_scene.py`, `mm_export.py` and `mm_blender.py`. Rebuild after edits. Keep world-from-camera transforms, pixel centers, depth registration and scale labels consistent. Test new solvers against calibrated, degenerate, occluded and changing-lens fixtures. Verify project paths and fresh outputs at the MCP boundary. New learned backends need independent weight terms and held-out pose measurements.
 
 ## Test shot lighting
 

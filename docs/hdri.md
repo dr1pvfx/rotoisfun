@@ -61,13 +61,12 @@ For MCP, preflight with `hdri` and `dry_run:true`. Send the render once to `subm
 
 ## Use a matchmove solve
 
-An automatic perspective run on multiple frames fits rotations and writes a matching orientation-only camera in `lighting.usda`. For a full matchmove, the separate matchmove build supplies a directory containing `solution.json`, `lens.json` and `undistort.exr` or animated `undistort.####.exr` maps. The HDRI worker uses the original gate for color and masks, then applies the solved lens map and camera rotation. Only distant light is modeled. Translation is ignored and flagged. Use the original plate for this mode, even when the solve includes optional undistorted plates.
+An automatic perspective run on multiple frames fits rotations and writes a matching orientation-only camera in `lighting.usda`. For a full matchmove, [rotoisfun matchmove](matchmove.md) supplies a directory containing `solution.json`, `lens.json` and `undistort.exr` or animated `undistort.####.exr` maps. The HDRI worker uses the original gate for color and masks, then applies the solved lens map and camera rotation. Only distant light is modeled. Translation is ignored and flagged. Use the original plate for this mode, even when the solve includes optional undistorted plates.
 
-To start both jobs together, launch the camera solve on the same take, then submit HDRI with `--wait-for-matchmove`. The HDRI job can scan the project and prepare holdouts while the solve runs. It waits up to the specified number of seconds for the solve to publish before projection. The example uses separate executable paths for the two worktrees and assumes the movie starts at decode index zero.
+To start both jobs together, launch the camera solve on the same take, then submit HDRI with `--wait-for-matchmove`. The HDRI job can scan the project and prepare holdouts while the solve runs. It waits up to the specified number of seconds for the solve to publish before projection. The example assumes the movie starts at decode index zero.
 
 ```sh
-# MATCHMOVE_BIN points to a build with the matchmove command.
-"$MATCHMOVE_BIN" matchmove --source take.mov --first 0 --last 48 \
+rotoisfun matchmove --source take.mov --first 0 --last 48 \
   --display-ready --focal-px 1550 --output tracking/v01 &
 camera_job=$!
 rotoisfun hdri --project shot.roto --first 1001 --last 1049 --assess \
