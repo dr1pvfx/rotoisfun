@@ -7,6 +7,7 @@ mod fusion;
 mod gmask;
 mod grade;
 mod guided;
+mod hdri;
 mod helpers;
 mod hosts;
 mod lettering;
@@ -78,6 +79,8 @@ enum Action {
     Regrain(plate::Regrain),
     /// Estimate metric Z and near/mid/far masks. See guide depth and set --depth-model.
     Depth(Box<grade::Grade>),
+    /// Build a linear lighting environment from a shot, bracket, panorama or chrome ball.
+    Hdri(Box<hdri::Hdri>),
     /// Inspect named grading mattes in one EXR as a labeled PNG.
     GradePreview {
         #[command(flatten)]
@@ -184,7 +187,7 @@ enum Action {
     Qc(Qc),
     /// Check topology, edge quality, temporal stability and optional reference agreement.
     MatteCheck(matte_check::Check),
-    /// Print JSON Schema for project, edits, solve, grading, depth, denoise, regrain or recipe.
+    /// Print JSON Schema for project, edits, solve, grading, depth, hdri, denoise, regrain or recipe.
     Schema {
         #[arg(default_value = "project")]
         kind: String,
@@ -192,6 +195,12 @@ enum Action {
     /// Open a local spline workspace. Prints a private loopback URL.
     Serve {
         project: PathBuf,
+        /// Allow lighting with this matchmove solution directory and its lens maps.
+        #[arg(long)]
+        matchmove: Option<PathBuf>,
+        /// Frame in that solve corresponding to the first project frame.
+        #[arg(long, requires = "matchmove", allow_negative_numbers = true)]
+        camera_first: Option<i32>,
         #[arg(long, default_value_t = 0)]
         port: u16,
     },
@@ -217,6 +226,7 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
         Action::Denoise(p) => p.run()?,
         Action::Regrain(p) => p.run()?,
         Action::Depth(p) => p.depth_only().run()?,
+        Action::Hdri(p) => p.run()?,
         Action::GradePreview { request, output } => {
             ensure!(
                 output.extension().is_some_and(|s| s == "png"),
@@ -339,16 +349,22 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             "project" => json!(schemars::schema_for!(model::Project)),
             "edits" => json!(schemars::schema_for!(Vec<edit::Edit>)),
             "recipe" => json!(schemars::schema_for!(refine::Recipe)),
+            "hdri" => json!(schemars::schema_for!(hdri::Hdri)),
             "solve" => json!(schemars::schema_for!(refine::Settings)),
             "denoise" => json!(schemars::schema_for!(plate::Denoise)),
             "regrain" => json!(schemars::schema_for!(plate::Regrain)),
             "grading" | "depth" => json!(schemars::schema_for!(grade::Grade)),
             _ => anyhow::bail!(
-                "choose project, edits, solve, grading, depth, denoise, regrain or recipe"
+                "choose project, edits, solve, grading, depth, hdri, denoise, regrain or recipe"
             ),
         },
-        Action::Serve { project, port } => {
-            viewer::serve(&project, port)?;
+        Action::Serve {
+            project,
+            port,
+            matchmove,
+            camera_first,
+        } => {
+            viewer::serve(&project, port, matchmove.as_deref(), camera_first)?;
             return Ok(None);
         }
         Action::Mcp { root } => {

@@ -203,8 +203,15 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
 impl Run for Assess {
     fn run(self) -> Result<Value> {
         let p = store::load(&self.project)?;
-        let mut index = Index::new(&p, &self.crop)?;
-        let out = store::resolve(&self.output)?;
+        Self::scan(&p, &self.crop, &self.output)
+    }
+}
+
+impl Assess {
+    /// Also used by HDRI prep so both workers see the same saved revision.
+    pub(crate) fn scan(p: &Project, crop: &[u32], output: &Path) -> Result<Value> {
+        let mut index = Index::new(p, crop)?;
+        let out = store::resolve(output)?;
         ensure!(!out.try_exists()?, "use a new assessment directory");
         let parent = out.parent().context("missing output parent")?;
         fs::create_dir_all(parent)?;
@@ -217,7 +224,7 @@ impl Run for Assess {
             let mut sheet = Sheet::new(index.crop, (last - first + 1) as usize);
             let mut frames = Vec::with_capacity(PAGE_SIZE);
             for f in first..=last {
-                let rgb = media::plate(&p, f).with_context(|| format!("assessing frame {f}"))?;
+                let rgb = media::plate(p, f).with_context(|| format!("assessing frame {f}"))?;
                 let (metrics, sample) = metrics::measure(&rgb, index.crop, previous.as_ref());
                 previous = Some(sample);
                 if let Some(color) = &metrics.backing {
@@ -247,7 +254,7 @@ impl Run for Assess {
         serde_json::to_writer_pretty(File::create(temp.path().join("assessment.json"))?, &index)?;
         fs::rename(temp.path(), &out)?;
         let mut report = json!(index);
-        report["assessment"] = json!(self.output);
+        report["assessment"] = json!(output);
         report["frames_scanned"] = json!(p.last - p.first + 1);
         report["next"] = json!(
             "Inspect every assess_page 1..pages. Confirm target, backing, difficulty and exceptions per frame. Use plan with gapless labels. No screen or cut is confirmed by pixel statistics."

@@ -50,6 +50,7 @@ or inference. Tell me what passed and what still needs setup.
   <a href="#staged-refinement">Refinement</a> &nbsp;·&nbsp;
   <a href="#combining-model-outputs">Fusion</a> &nbsp;·&nbsp;
   <a href="#face-projection-and-relighting">Face 3D</a> &nbsp;·&nbsp;
+  <a href="#hdri-lighting">HDRI lighting</a> &nbsp;·&nbsp;
   <a href="#resolve-grading-prep">Resolve grading prep</a> &nbsp;·&nbsp;
   <a href="#matte-qc">Matte QC</a> &nbsp;·&nbsp;
   <a href="#helpers-and-model-downloads">Models</a> &nbsp;·&nbsp;
@@ -313,6 +314,19 @@ rotoisfun regrain --source 'prep-v1/clean/clean.####.exr' \
 
 [Artist skill](skills/rotoisfun-denoise/SKILL.md) · [Neural comparison and smoke tests](skills/rotoisfun-dev/SKILL.md#test-technical-denoise)
 
+## HDRI lighting
+
+Generate one 32-bit linear EXR and a USD dome per shot while preparing the roto. In the [workspace](docs/workspace.md) select **HDRI**, choose the frame range and lens, exclude a saved foreground matte, then check **Include a roto assessment**. The editor stays available during the run. Review **Coverage** to see how much of the sphere came from the plate.
+
+```sh
+# An overlapping camera pan with a known horizontal field of view
+rotoisfun hdri --project shot.roto --assess --fov 74 --output prep/v01
+# The original plate with an existing matchmove solution and saved holdout
+rotoisfun hdri --project shot.roto --matchmove tracking/v01 --holdout actor --output light/v02
+```
+
+For measured highlights, use real exposure brackets or an HDR source. A finished SDR plate produces an estimate. For clipped SDR panoramas, the optional [DiffHDR_Pano integration and Blackwell setup](docs/hdri-expansion.md) support local CUDA runs or a separate GPU host. Unseen directions can receive diffuse fill or stay black. The [HDRI guide](docs/hdri.md) covers local Python setup, 360° panoramas, chrome balls, ordinary stills, automatic camera rotation and running alongside a matchmove job.
+
 ## Depth maps for grading and compositing
 
 > $rotoisfun Add depth to this shot. Keep the original RGBA, give me foreground, midground and background controls, and compare the raw and processed depth at the moving edges.
@@ -431,6 +445,7 @@ Give a vision-capable LLM the [rotoisfun skill](skills/rotoisfun/SKILL.md), the 
 | Compare versions | [`evidence`](docs/evidence.md) measures matched samples and checks four neighbors. [`review_gif`](docs/review-gif.md) exports moving crops and marked QC windows. |
 | Combine models | `fuse` writes a new matte, disagreement maps and a trimap. Use `guide fusion` to choose controls. |
 | Prepare EXRs under grain | Read `guide denoise`. Preflight `denoise` or `regrain` and use `submit_denoise` or `submit_regrain` with `solve_status`. |
+| Generate shot lighting | `hdri` or `submit_hdri` with `solve_status`. See `guide hdri` and `schema hdri` for brackets, camera poses and coverage. |
 | Generate metric depth | `depth` reads local models or registered Z passes. Use `guide depth` for focal calibration, temporal filtering and distance masks. |
 | Prepare grading masks | `grade_prep` checks a conform. `submit_grade_prep` renders in the background. `grade_preview` shows named planes read from the EXR. |
 | Attach mattes to Resolve clips | `resolve` reads an inventory, checks a delivery or registers external mattes when `apply:true`. Start MCP with `--enable-resolve` for live access. |

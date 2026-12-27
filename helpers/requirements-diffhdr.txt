@@ -1,0 +1,29 @@
+# DiffHDR_Pano at 900be617b510c554eac331b4efcc16e33757940a.
+# Dedicated Python 3.10 model worker. Install the CUDA wheels first (docs/hdri-expansion.md).
+# Excludes metrics and evaluation-only dependencies from the upstream training setup.
+torch==2.9.1
+torchvision==0.24.1
+torchaudio==2.9.1
+numpy==1.26.4
+setuptools<81
+Pillow
+pandas
+tqdm
+accelerate
+peft
+safetensors
+modelscope
+transformers==4.57.6
+huggingface-hub==0.36.2
+einops
+sentencepiece
+protobuf
+ftfy
+pynvml
+pyexr
+OpenImageIO
+OpenEXR
+colour-science
+imageio
+imageio-ffmpeg
+opencv-python<4.12

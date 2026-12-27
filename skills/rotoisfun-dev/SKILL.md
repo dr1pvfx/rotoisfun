@@ -1,6 +1,6 @@
 ---
 name: rotoisfun-dev
-description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, metric depth, Resolve clip matte linking, grading EXRs, technical denoise and regrain, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
+description: Set up, build, test, debug or extend rotoisfun from source. Use for CLI and MCP installation, local models, ComfyUI workflows, cloud matte APIs, new inference adapters, trackers, staged refinement, edge stabilization, matte fusion, trimaps, GNM, face UVs, USD projection, HDRI lighting, metric depth, Resolve clip matte linking, grading EXRs, technical denoise and regrain, beauty controls, matte QC, spline editing, UI and export development. For artist work on an individual shot use rotoisfun.
 ---
 
 # Develop rotoisfun
@@ -26,6 +26,20 @@ For managed sequences read `guide color` or `docs/color.md`. Install OpenImageIO
 
 4. Use the user's preferred backend. If the choice is unknown, complete the offline build first and offer the relevant options. Ask only for missing decisions such as a workflow, provider or permitted shot directory. Keep credentials in the user's secret store. Never ask for tokens in chat.
 5. Follow [client setup](references/client.md) to connect the requested agent and verify discovery from that client. For a CLI-only install, use the exact tested executable. If a separate PATH install is wanted, `cargo install --locked --path .` builds an independent copy. Check existing installations first and verify the resulting path with the same smoke test.
+
+## Test shot lighting
+
+Read `guide hdri`. The HDRI worker uses the grading interpreter with NumPy, OpenImageIO, OpenColorIO and OpenCV. Run the synthetic CLI and MCP checks before trying a shot.
+
+```sh
+python3 -B -m unittest discover -s tests -p 'test_hdri*.py'
+python3 -B skills/rotoisfun-dev/scripts/smoke_hdri.py --bin target/release/rotoisfun
+ROTOISFUN_BIN="$PWD/target/release/rotoisfun" ROTOISFUN_TEST_HDRI=1 node --test tests/workspace.mjs
+```
+
+For a [Blackwell comparison](../../docs/hdri-expansion.md), run `python3 -B skills/rotoisfun-dev/scripts/benchmark_hdri.py --bin target/release/rotoisfun --diffhdr reference.exr` with a complete linear Rec.709 reference in the grading environment. The unit test uses a stub for the model. Record actual inference results separately.
+
+The browser tests require Playwright and Chromium. Inspect `src/hdri.rs`, `helpers/hdri*.py` and `docs/hdri.md` together. Rebuild after edits. Keep the original media mapping, clipping checks, linear light and coverage separate from model views and preview transforms. Verify measured EV ratios, pose direction and the matchmove lens map on an isolated fixture.
 
 ## Set up grading prep
 

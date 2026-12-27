@@ -1,6 +1,6 @@
 ---
 name: rotoisfun
-description: Rotoscope shots and finish VFX or grading mattes with rotoisfun CLI or MCP. Use for frame assessment, Bézier shapes, ML roto, keys, tracking, trimaps, fusion, shutter and motion blur, lens defocus and convolution, matte QC, Resolve clip mattes, beauty splits, metric depth, face projection, multichannel EXR and editable Nuke or Flame handoffs.
+description: Rotoscope shots and finish VFX or grading mattes with rotoisfun CLI or MCP. Use for frame assessment, Bézier shapes, ML roto, keys, tracking, trimaps, fusion, shutter and motion blur, lens defocus and convolution, matte QC, Resolve clip mattes, beauty splits, metric depth, HDRI environment lighting, face projection, multichannel EXR and editable Nuke or Flame handoffs.
 ---
 
 # Rotoisfun
@@ -22,6 +22,12 @@ For technical plate denoise or regrain, read `guide denoise` and use the dedicat
 ## Separate the model view from the master
 
 Use one fixed Rec.709 SDR model view per shot. Inspect tags, source part, alpha association, gamut and transfer with `ocio`, then confirm the color decision with `guide color`. Specify the actual camera `input_space` for log even when a movie claims BT.709. Check `resolved_by` for assumptions. Use automatic HDR mapping for confirmed BT.2020 PQ or HLG, and leave finished Rec.709 alone. Never infer log or gamut from brightness. Avoid double transforms and adaptive per-frame exposure. For mixed media set overrides per shot. Check highlights, spill, shadows and model clipping. Preserve signed original RGB, raw A and linear masks.
+
+## HDRI lighting
+
+Read `guide hdri` and `guide color`. Preflight `hdri` on a saved project or original source with `dry_run:true`. Use `assess:true` with a project to run roto prep at the same time. Submit `submit_hdri` once and poll `solve_status`. Use a saved `holdout` channel to remove people, cars and rigs. For a solved camera supply the raw plate and `matchmove` directory, or the undistorted plate and matching `camera` JSON. Check numbering and camera alignment. For a pan, supply calibrated `focal_px` or horizontal `fov`. For a locked exposure stack choose `alignment:"fixed"` and give actual stop offsets in capture order.
+
+Inspect the full assessment, original color mapping, seam, moving edges, highlight clipping and white observed regions in `coverage.png`. Report the observed fraction and any estimates. Ordinary SDR does not measure clipped lights. Keep original levels by default. For an unbracketed SDR panorama, `sdr_expansion:"prepare"` writes the sRGB input for a separate GPU host. Use `sdr_expansion:"diffhdr"` with a configured CUDA worker or `diffhdr_result` with returned predictions. Inspect `expansion.png` and `lighting.png` and identify inferred light in the handoff. Keep `lighting.usda` beside `environment.exr`. Test a gray and chrome sphere against the plate in the target renderer before accepting the lighting.
 
 ## Metric depth
 

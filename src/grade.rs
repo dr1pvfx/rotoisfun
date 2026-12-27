@@ -469,23 +469,34 @@ pub(crate) fn check_output(output: &mut Option<PathBuf>, dry_run: bool, kind: &s
 pub(crate) enum Worker {
     Grading,
     Plate,
+    Hdri,
 }
 
 impl Worker {
     pub(crate) fn run(self, req: Value, progress: Arc<Mutex<String>>) -> Result<Value> {
+        let temp = tempfile::tempdir()?;
+        self.run_in(temp.path(), &req, progress)
+    }
+
+    pub(crate) fn run_in(
+        self,
+        directory: &Path,
+        req: &Value,
+        progress: Arc<Mutex<String>>,
+    ) -> Result<Value> {
         let (script, kind, guide) = match self {
             Self::Grading => ("grade_prep.py", "grading", "grading"),
             Self::Plate => ("plate_prep.py", "plate", "denoise"),
+            Self::Hdri => ("hdri.py", "HDRI", "hdri"),
         };
-        let temp = tempfile::tempdir()?;
-        let mut cmd = runtime(temp.path(), script)?;
+        let mut cmd = runtime(directory, script)?;
         let mut proc = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
             .with_context(|| format!("starting {kind} Python, see guide {guide}"))?;
-        let written = serde_json::to_writer(proc.stdin.take().unwrap(), &req);
+        let written = serde_json::to_writer(proc.stdin.take().unwrap(), req);
         let reader = BufReader::new(proc.stdout.take().unwrap());
         let mut result = None;
         let mut error = None;

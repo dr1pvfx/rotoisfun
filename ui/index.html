@@ -21,6 +21,8 @@
     <div class="filename"><span id="title">Loading…</span><span id="dirty" hidden>●</span></div>
     <button id="brief" hidden data-icon="notes">Brief</button>
     <span class="space"></span>
+    <button id="hdri" data-icon="globe" aria-haspopup="dialog" title="Generate an HDRI from this plate" disabled>HDRI</button>
+    <div class="divider"></div>
     <button data-icon="undo" id="undo" title="Undo (⌘/Ctrl Z)"></button>
     <button data-icon="redo" id="redo" title="Redo (⌘/Ctrl Shift Z)"></button>
     <div class="divider"></div>
@@ -165,11 +167,124 @@
     <span id="revision" class="mono"></span>
   </footer>
   <div id="toast" role="alert" hidden></div>
-  <dialog>
+  <dialog id="modal">
     <div class="row heading"><h2 id="modalHeading"></h2><span class="space"></span>
     <button data-icon="close" id="close" title="Close (Esc)"></button></div>
     <div id="modalText"></div>
     <div id="actions" class="row"></div>
+  </dialog>
+  <dialog id="hdriDialog" aria-labelledby="hdriTitle">
+    <div class="row heading">
+      <h2 id="hdriTitle">HDRI from plate</h2><span class="space"></span>
+      <span class="mono muted" id="hdriRevision"></span>
+      <button id="hdriClose" data-icon="close" title="Close (Esc)"></button>
+    </div>
+    <form id="hdriForm">
+      <div class="form">
+        <div class="field">Frames
+          <div class="pair">
+            <input id="hdriFirst" class="mono" type="number" aria-label="First HDRI frame" required>–
+            <input id="hdriLast" class="mono" type="number" aria-label="Last HDRI frame" required>
+            <button type="button" id="hdriCurrent">Current</button>
+            <button type="button" id="hdriAll">All</button>
+          </div>
+        </div>
+        <label>Plate type
+          <select id="hdriProjection">
+            <option value="perspective">Perspective</option>
+            <option value="latlong">360° panorama · 2:1</option>
+            <option value="mirror_ball">Mirror ball · tight square crop</option>
+          </select>
+        </label>
+        <label>Camera
+          <select id="hdriAlignment">
+            <option value="auto">Track rotation</option>
+            <option value="fixed">Locked off</option>
+          </select>
+        </label>
+        <label>Horizontal FOV
+          <span class="unit"><input id="hdriFov" type="number" min="5" max="170" step="any" value="65" required>°</span>
+        </label>
+        <div id="hdriBracket">
+          <label>Exposure (EV)
+            <input id="hdriExposures" class="mono" placeholder="Optional, e.g. −2, 0, +2" autocomplete="off" maxlength="4096" aria-describedby="hdriBracketHelp">
+          </label>
+          <p id="hdriBracketHelp" class="muted">For brackets, enter one value per frame. Use +1 for twice the exposure.</p>
+        </div>
+        <label>Exclude matte
+          <select id="hdriHoldout"><option value="">None</option></select>
+        </label>
+      </div>
+      <div class="form">
+        <div>
+          <label>SDR highlights
+            <select id="hdriHighlights" aria-describedby="hdriExpansionHelp">
+              <option value="">Keep original levels</option>
+              <option value="diffhdr">DiffHDR on CUDA server</option>
+              <option value="prepare">Prepare for DiffHDR</option>
+              <option value="2">Manual lift · +2 EV</option>
+              <option value="4">Manual lift · +4 EV</option>
+            </select>
+          </label>
+          <p id="hdriExpansionHelp" class="muted"></p>
+        </div>
+        <label>Unseen areas
+          <select id="hdriFill">
+            <option value="diffuse">Estimate diffuse light</option>
+            <option value="black">Leave black</option>
+          </select>
+        </label>
+        <label>EXR size
+          <select class="mono" id="hdriWidth">
+            <option value="512">512 × 256</option>
+            <option value="1024">1024 × 512</option>
+            <option value="2048" selected>2048 × 1024</option>
+            <option value="4096">4096 × 2048</option>
+          </select>
+        </label>
+        <label id="hdriPrep"><input id="hdriAssess" type="checkbox">Include a roto assessment of the whole shot</label>
+        <p class="muted">Use one continuous shot. For HDR and exposure brackets, keep the original levels.</p>
+      </div>
+      <div class="row hdri-actions">
+        <span id="hdriError" role="alert"></span><span class="space"></span>
+        <button id="hdriSubmit" class="primary">Generate HDRI</button>
+      </div>
+    </form>
+    <div id="hdriRunning" hidden>
+      <progress aria-label="Generating HDRI"></progress>
+      <p>Generating the environment map. You can keep editing this shot.</p>
+      <div class="row hdri-actions"><button id="hdriDismiss">Back to editor</button></div>
+    </div>
+    <div id="hdriResult" hidden>
+      <img id="hdriPreview" alt="Environment map preview">
+      <img id="hdriSpheres" hidden alt="Lighting on diffuse 18% gray, glossy and mirror spheres">
+      <img id="hdriMask" hidden alt="Observed directions in white, unseen directions in black">
+      <img id="hdriExpansionMask" hidden alt="Estimated SDR highlights in white">
+      <div class="group" id="hdriViews" role="group" aria-label="HDRI preview">
+        <button id="hdriImage" aria-controls="hdriPreview" aria-pressed="true" class="on">Preview</button>
+        <button id="hdriLighting" aria-controls="hdriSpheres" aria-pressed="false" title="Left to right · 18% gray, glossy, mirror">Lighting</button>
+        <button id="hdriObserved" aria-controls="hdriMask" aria-pressed="false" title="White marks observed directions. Black marks gaps.">Coverage</button>
+        <button id="hdriEstimates" aria-controls="hdriExpansionMask" aria-pressed="false" title="White marks observed highlights that DiffHDR changed. Their intensity is estimated.">Estimates</button>
+      </div>
+      <p class="muted" id="hdriLegend" aria-live="polite"></p>
+      <div class="row" id="hdriStats">
+        <span id="hdriKind"></span><span class="space"></span><strong id="hdriCoverage"></strong>
+      </div>
+      <ul id="hdriWarnings" class="muted"></ul>
+      <p class="muted" id="hdriAssessment" hidden>Find the roto contact sheets in the adjacent assessment folder.</p>
+      <div id="hdriPrepared" hidden>
+        <p>Run DiffHDR on the prepared panorama with a CUDA GPU. The preview and EXR show the original lighting.</p>
+        <select id="hdriFile" aria-label="Output path">
+          <option value="png">DiffHDR input · PNG</option>
+          <option value="exr">Base environment · EXR</option>
+        </select>
+      </div>
+      <div id="hdriPath" class="mono"></div>
+      <div class="row hdri-actions">
+        <button id="hdriConfigure">Adjust settings</button><span class="space"></span>
+        <button id="hdriCopy" class="primary" data-icon="copy"><span id="hdriCopyText">Copy path</span></button>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>
