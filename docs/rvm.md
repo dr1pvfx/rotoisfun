@@ -4,7 +4,7 @@
 
 ## Local setup
 
-Keep the helper, model and environment outside the writable shot tree. Review the [upstream release and terms](https://github.com/PeterL1n/RobustVideoMatting) and save the [MobileNetV3 FP32 ONNX checkpoint](https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx) in a trusted directory. No model is downloaded at inference time.
+Keep the helper, model and environment outside the writable shot tree. Review the [upstream code and terms](https://github.com/PeterL1n/RobustVideoMatting). Supply an authorized local copy of the MobileNetV3 FP32 ONNX checkpoint `rvm_mobilenetv3_fp32.onnx` in a trusted directory. No model is downloaded at inference time.
 
 Run these commands from the checkout in a POSIX shell. Set `solver` to the directory containing the checkpoint. Movies require FFmpeg and ffprobe on PATH.
 

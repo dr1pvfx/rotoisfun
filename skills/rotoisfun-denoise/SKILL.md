@@ -5,6 +5,8 @@ description: Prepare scene-linear or graded VFX EXR plates for work under grain 
 
 # Prepare a plate for compositing
 
+**Research only.** Use RotoIsFun only for noncommercial research. Exclude client work and production use. Link to model weights only on Hugging Face. Check each model’s terms and access requirements before use.
+
 Keep the original immutable and the footage local. Aim for the **least filtering that makes the actual paint, key or comp workable**. Preserve the lens, exposure, grade, texture, motion blur, camera defects and approved look. Keep sharpening, detail synthesis, deblocking, stabilization, flicker repair, upscaling and restoration off. If the brief explicitly asks for a rescue, establish which damage can be changed and keep that pass separate from technical prep.
 
 Read `guide denoise` from the matching rotoisfun build. Check `schema denoise` and `schema regrain` or MCP discovery. For a skill linked from a checkout, resolve the symlink and go up two directories from the skill folder. Prefer that checkout’s `target/release/rotoisfun` and `--grade-python <checkout>/.venv/bin/python` when available. The global app or a running MCP server can belong to another branch.

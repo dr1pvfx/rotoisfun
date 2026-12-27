@@ -5,6 +5,8 @@ description: Set up, build, test, debug or extend rotoisfun from source. Use for
 
 # Develop rotoisfun
 
+**Research only.** Use RotoIsFun only for noncommercial research. Exclude client work and production use. Link to model weights only on Hugging Face. Check each model’s terms and access requirements before use.
+
 Use the source checkout at `https://github.com/dr1pvfx/rotoisfun`. All repository paths below start at its root. If this skill was installed separately, run its bundled scripts from that installed location or use the matching checkout copy.
 
 ## Set up the app
@@ -27,9 +29,13 @@ For managed sequences read `guide color` or `docs/color.md`. Install OpenImageIO
 4. Use the user's preferred backend. If the choice is unknown, complete the offline build first and offer the relevant options. Ask only for missing decisions such as a workflow, provider or permitted shot directory. Keep credentials in the user's secret store. Never ask for tokens in chat.
 5. Follow [client setup](references/client.md) to connect the requested agent and verify discovery from that client. For a CLI-only install, use the exact tested executable. If a separate PATH install is wanted, `cargo install --locked --path .` builds an independent copy. Check existing installations first and verify the resulting path with the same smoke test.
 
+## Size and test the worker
+
+Read `guide hardware` or the [hardware guide](../../docs/hardware.md) before assigning a device, changing precision or running multiple jobs. Check the actual Python environment and worker permissions. Run the synthetic checks for the requested operations and time a representative continuous range locally. Use the [offline planner](scripts/hardware_plan.py) with measured times and bytes. Estimate optional passes separately. Report peak memory, output space and any unresolved quality checks.
+
 ## Set up and validate matchmove
 
-Read `guide matchmove` or [the tracking and export guide](../../docs/matchmove.md). Install NumPy, OpenCV, SciPy, OpenImageIO and OpenColorIO in the grading interpreter. Check imports under `python -I`. Only the operator sets `--blender` or `ROTOISFUN_BLENDER`. Keep checkpoints, DCC installations, ROS bags and generated deliveries outside git. Verify on local synthetic data before opening client plates.
+Read `guide matchmove` or [the tracking and export guide](../../docs/matchmove.md). Install NumPy, OpenCV, SciPy, OpenImageIO and OpenColorIO in the grading interpreter. Check imports under `python -I`. Only the operator sets `--blender` or `ROTOISFUN_BLENDER`. Keep checkpoints, DCC installations, ROS bags and generated deliveries outside git. Verify on local synthetic data before opening approved research footage.
 
 ```sh
 "$PY" -B -m unittest discover -s tests -p 'test_mm_*.py'
@@ -66,7 +72,7 @@ Rebuild after editing the embedded helpers and host bridge. From the checkout, s
 "$PY" -B tests/test_resolve_grade.py -v
 ```
 
-The smoke test checks MCP discovery, EXR readback, linear coverage, OCIO RGB, trimming, job polling, preview, root restrictions and disabled host access. The host fixtures simulate Resolve. In a disposable live project, validate an offset trim first, apply the requested link, verify registration and repeat preflight to check idempotence. Inspect a real layer and key offset manually before claiming live compatibility. Never use a client project for an unsolicited test.
+The smoke test checks MCP discovery, EXR readback, linear coverage, OCIO RGB, trimming, job polling, preview, root restrictions and disabled host access. The host fixtures simulate Resolve. In a disposable live project, validate an offset trim first, apply the requested link, verify registration and repeat preflight to check idempotence. Inspect a real layer and key offset manually before claiming live compatibility. Use a dedicated research project for host tests.
 
 ## Test technical denoise
 
@@ -80,7 +86,7 @@ mkdir -p delivery
 "$PY" -B skills/rotoisfun-dev/scripts/denoise_review.py --pilot delivery/pilot --metrics delivery/pilot.json --output delivery/review.html
 ```
 
-The smoke test with `--checkpoint` fits, saves and reloads a mixer through MCP, verifies equal clean pixels and rejects weights outside permitted roots. Use `--neural` instead to test fitting without safetensors. Without torch omit both flags from the smoke test and add `--skip-neural` to the benchmark. Both accept `--device cuda`. The optional review script requires all three methods. It generates an offline viewer with approximate 8-bit previews, and checks measured values against the float files. The benchmark generates synthetic HALF linear and graded cases with known reference, fast texture and a subpixel edge. It defaults to a specified flat patch. Compare `--auto-profile` in a fresh directory. External controls can use `--score delivery/pilot/linear --clean 'external/p.####.exr'`. Preserve native raster, sample space and frame numbers. Keep fixtures and results local. Scores have no bearing on production readiness without reviewing the target footage.
+The smoke test with `--checkpoint` fits, saves and reloads a mixer through MCP, verifies equal clean pixels and rejects weights outside permitted roots. Use `--neural` instead to test fitting without safetensors. Without torch omit both flags from the smoke test and add `--skip-neural` to the benchmark. Both accept `--device cuda`. The optional review script requires all three methods. It generates an offline viewer with approximate 8-bit previews, and checks measured values against the float files. The benchmark generates synthetic HALF linear and graded cases with known reference, fast texture and a subpixel edge. It defaults to a specified flat patch. Compare `--auto-profile` in a fresh directory. External controls can use `--score delivery/pilot/linear --clean 'external/p.####.exr'`. Preserve native raster, sample space and frame numbers. Keep fixtures and results local. Review the target footage before interpreting the scores.
 
 ## Extend metric depth
 

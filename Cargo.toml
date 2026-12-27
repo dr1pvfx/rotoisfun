@@ -3,7 +3,8 @@ name = "rotoisfun"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
-description = "Animated cubic rotoscoping for artists and agents, with a native CLI and MCP server"
+description = "Noncommercial research only. Rotoscoping for artists and agents with a native CLI and MCP server."
+license-file = "LICENSE.md"
 repository = "https://github.com/dr1pvfx/rotoisfun"
 publish = false
 

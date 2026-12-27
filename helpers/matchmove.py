@@ -479,6 +479,10 @@ def run(req, emit):
     cv2.setNumThreads(min(8, os.cpu_count() or 1))
     started = time.monotonic()
     req = {k: v for k, v in req.items() if v is not None}
+    if req.get("research"):
+        import mm_research
+
+        return mm_research.run(req, emit)
     base = Path(os.getenv("ROTOISFUN_ROOT") or ".")
     cfg, config = media.manage(dict(config=req.get("config", "ocio://studio-config-latest")))
     opts = dict(
@@ -522,10 +526,11 @@ def run(req, emit):
         else ["usd", "nk", "houdini", "blender"] + ([] if req.get("camera_only") else ["obj"])
     )
     require(
-        set(formats) <= {"usd", "obj", "nk", "houdini", "blender", "abc", "blend"},
+        set(formats) <= {"usd", "materialx", "obj", "nk", "houdini", "blender", "abc", "blend"},
         "Unknown export format",
     )
     require(not (req.get("camera_only") and "obj" in formats), "OBJ export requires geometry")
+    require(not (req.get("camera_only") and "materialx" in formats), "MaterialX needs textured geometry")
     blender = os.getenv("ROTOISFUN_BLENDER")
     if set(formats) & {"blend", "abc"}:
         require(

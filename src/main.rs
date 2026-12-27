@@ -72,6 +72,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Reconstruct an SDR movie as USD and MaterialX. Research only. Check model licenses before use.
+    VideoScene(matchmove::VideoScene),
     /// Solve a camera, distortion maps and projected scene. See guide matchmove.
     Matchmove(Box<matchmove::Matchmove>),
     /// Prepare raster grading masks, optionally with source or OCIO-converted picture.
@@ -178,7 +180,7 @@ enum Action {
     },
     /// Export animated mesh, camera, normals, UVs and reference-frame ST maps.
     Surface(surface::Surface),
-    /// List model sources and registered helpers.
+    /// List registered helpers, Hugging Face model sources and research restrictions.
     Models,
     /// Read the embedded agent workflow, recipes, or edge and motion guidance.
     Guide(Guide),
@@ -225,6 +227,7 @@ fn execute(cli: Cli) -> Result<Option<Value>> {
             .build_global()?;
     }
     let v = match cli.command {
+        Action::VideoScene(p) => p.run()?,
         Action::Matchmove(p) => p.run()?,
         Action::GradePrep(p) => p.run()?,
         Action::Denoise(p) => p.run()?,

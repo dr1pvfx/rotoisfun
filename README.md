@@ -1,7 +1,16 @@
+# RotoIsFun
+
+> [!WARNING]
+> **Research only.** The [project license](LICENSE.md) restricts all of RotoIsFun to noncommercial research, including workflows without models. Do not use it for client work or production.
+>
+> Check each model’s license and access requirements before downloading weights. [VGGT-Omega’s license](https://huggingface.co/facebook/VGGT-Omega/blob/main/LICENSE.txt) also restricts its outputs to noncommercial research.
+
 **Copy this prompt into your coding agent**
 
 ```text
-Set up https://github.com/dr1pvfx/rotoisfun for me from source. Reuse my
+Set up https://github.com/dr1pvfx/rotoisfun for noncommercial research only.
+Read LICENSE.md. Use only Hugging Face links for weights and review the
+publisher’s terms before requesting access or downloading. Reuse my
 checkout if present. Read skills/rotoisfun-dev/SKILL.md and skills/rotoisfun/SKILL.md.
 Build the locked release, check FFmpeg, and install the CLI and both skills.
 For technical plate prep also install skills/rotoisfun-denoise.
@@ -23,7 +32,6 @@ approved local models. Test depth over MCP with a synthetic EXR first.
 For an RTX PRO 6000 Blackwell, read docs/blackwell.md and
 docs/blackwell-roto.md. Measure a pilot before choosing resolution or
 parallel jobs. Windows and CUDA settings still need hardware validation.
-Keep research-only Apple Depth Pro 2 weights out of client work.
 Test a planned solve, coverage anchors, motion evidence, a comparison GIF
 and verified PNG and EXR outputs.
 Offer GNM or MediaPipe if I need a face solve.
@@ -319,6 +327,8 @@ rotoisfun regrain --source 'prep-v1/clean/clean.####.exr' \
 
 ## Camera tracking and reconstruction
 
+For an SDR movie, run `rotoisfun --grade-python "$PY" video-scene --source take.mov --output set-v001`. Open `scene.usda` with its projection textures and editable `looks.mtlx`. The [video scene guide](docs/matchmove.md#movie-to-usd-and-materialx) covers the standard solver and the 4DAnything and VGGT options. All are for research only.
+
 > $rotoisfun Track this shot for a set extension. Hold the car out of the camera solve, track it separately as a rigid object, and give me a clean road, the projected set, both lens maps and a Blender scene. Check the camera against the measured depth.
 
 ![Synthetic camera dolly with the source, moving car holdout, reconstructed clean road and a Cycles render from the exported Blender scene](docs/images/matchmove.gif)
@@ -369,7 +379,7 @@ Use `depth` for a standalone pass, or add `depth_model` to a beauty job. Models 
 
 **Can depth help the roto?** On a deliberately loose aircraft matte the proposed contour raised overlap from 65.8% to 75.7%. With a tight starting mask it slipped from 93.4% to 93.1%. The worker keeps both versions. In the other direction, the matte gives the agent a subject distance range in QC. Forcing Z onto the mask increased average boundary error in all six tests, so the renderer preserves the depth.
 
-The [setup and model downloads](docs/depth.md) cover **Apple Depth Pro 2** S, B, L and H+ with joint video inference, original **Depth Pro** in PyTorch or Transformers, **Depth Anything 3 Metric Large** and existing Z EXRs. Apple restricts [Depth Pro 2 weights](https://github.com/apple-aiml-research/ml-depth-pro-2/blob/main/LICENSE_MODEL) to noncommercial research. For client work use an approved source such as a rendered Z pass, or evaluate [DA3 Metric Large](https://huggingface.co/depth-anything/DA3METRIC-LARGE) with calibrated focal length. No weights ship with rotoisfun.
+The [setup and model downloads](docs/depth.md) cover **Apple Depth Pro 2** S, B, L and H+ with joint video inference, original **Depth Pro** in PyTorch or Transformers, **Depth Anything 3 Metric Large** and existing Z EXRs. Apple restricts [Depth Pro 2 weights](https://huggingface.co/apple/DepthPro2-S/blob/main/LICENSE) to noncommercial research. For research comparisons use a rendered Z pass or evaluate [DA3 Metric Large](https://huggingface.co/depth-anything/DA3METRIC-LARGE) with calibrated focal length. No weights ship with rotoisfun.
 
 ```sh
 rotoisfun depth --source 'plates/car.####.exr' --first 1001 --last 1048 \
@@ -619,7 +629,7 @@ For verified chatter in densely keyed splines, [`stabilize`](docs/temporal.md#co
 
 ## Helpers and model downloads
 
-Run `rotoisfun models` for the machine-readable catalog and available registrations. Discovery lists registered names without testing the service, GPU or weights. Review each publisher's terms and access requirements before using a model.
+Run `rotoisfun models` for the machine-readable catalog and available registrations. Model links point only to Hugging Face. For local-only entries, supply a compatible checkpoint you have permission to use. Discovery lists registered names without testing the service, GPU or weights. Review each publisher's terms and access requirements before using a model.
 
 | Helper | Use | Setup and weights |
 | --- | --- | --- |
@@ -630,12 +640,13 @@ Run `rotoisfun models` for the machine-readable catalog and available registrati
 | `sam2` | Track from a mask, box or clicks, or interpolate manual prompts | [Setup and all sizes](docs/sam.md) · [SAM 2.1 Large](https://huggingface.co/facebook/sam2.1-hiera-large/tree/main) |
 | `corridorkey2` | Green or blue screen, soft alpha, optional hints | [Setup](docs/corridorkey.md) · [CorridorKey 2.0 weights](https://huggingface.co/nikopueringer/CorridorKey2.0/tree/main) |
 | `vitmatte` | Edge coverage from a plate and trimap | [Setup](docs/vitmatte.md) · [Small model](https://huggingface.co/hustvl/vitmatte-small-composition-1k/tree/main) |
-| `mematte` | High-resolution trimap refinement with a tiled decoder | [Setup](docs/mematte.md) · [MEMatte weights](https://github.com/linyiheng123/MEMatte#results) |
-| `rvm` | Recurrent whole-person video alpha, separate detail estimate | [Local ONNX setup](docs/rvm.md) · [RVM weights](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0) |
-| `depth` models | Per-pixel distance and grading bands | [Model setup](docs/depth.md) · [Apple Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) · [DA3 Metric](https://huggingface.co/depth-anything/DA3METRIC-LARGE) |
+| `mematte` | High-resolution trimap refinement with a tiled decoder | [Local checkpoint setup](docs/mematte.md) |
+| `rvm` | Recurrent whole-person video alpha, separate detail estimate | [Local ONNX setup](docs/rvm.md) |
+| `video-scene` | [Camera, depth and moving subjects](docs/matchmove.md#movie-to-usd-and-materialx) | [4DAnything](https://huggingface.co/ncc2/4DAnything) · [SAM 3D Objects](https://huggingface.co/facebook/sam-3d-objects) · [VGGT-Omega](https://huggingface.co/facebook/VGGT-Omega) · [VGGT-1B](https://huggingface.co/facebook/VGGT-1B) |
+| `depth` models | Per-pixel distance and grading bands | [Model setup](docs/depth.md) · [Apple Depth Pro 2 S](https://huggingface.co/apple/DepthPro2-S) · [DA3 Metric](https://huggingface.co/depth-anything/DA3METRIC-LARGE) |
 | `surface` solvers | Perspective GNM or orthographic MediaPipe | [GNM Head and GLR](docs/gnm.md) · [MediaPipe](docs/face-mesh.md) |
 | `comfy-birefnet` | Foreground extraction through ComfyUI | [Setup](docs/backends.md) · [BiRefNet v2 weights](https://huggingface.co/Comfy-Org/BiRefNet-v2/tree/main/background_removal) |
-| External masks | Import PNG or RGBA EXR sequences | [MatAnyone 2](https://github.com/pq-yang/MatAnyone2) · [Sammie-Roto](https://github.com/Zarxrax/Sammie-Roto) · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
+| External masks | Import PNG or RGBA EXR sequences | [MatAnyone 2](https://huggingface.co/PeiqingYang/MatAnyone2) · Sammie-Roto · [MatAnyone weights](https://huggingface.co/PeiqingYang/MatAnyone/tree/main) |
 
 [Extend the tool with an executable](docs/helpers.md) in any language. Helpers are registered explicitly at startup. No shell is exposed to MCP. Raster layers preserve fractional coverage. Vectorization follows the largest exterior and needs separate work for holes, fine hair, disjoint parts and changing topology.
 

@@ -47,7 +47,7 @@ Set-Content (Join-Path $site 'rotoisfun-vda.pth') $vda -Encoding utf8NoBOM
 & $py $smoke --hint --bin $bin --model vda-small --device cuda --timeout 600
 ```
 
-On Blackwell, keep the same fixture and change one setting at a time. This measures a cold seven-frame render with a cut, so it includes two padded video windows, loading, EXR writing and verification. Use it for compatibility. Time real footage for production decisions. The script prints the requested settings and the actual prediction grid.
+On Blackwell, keep the same fixture and change one setting at a time. This measures a cold seven-frame render with a cut, so it includes two padded video windows, loading, EXR writing and verification. Use it for compatibility. Use representative research footage for timing comparisons. The script prints the requested settings and the actual prediction grid.
 
 ```powershell
 $check = @($smoke,'--hint','--bin',$bin,'--model','vda-small','--device','cuda','--timeout','600','--encoder-batch','4')

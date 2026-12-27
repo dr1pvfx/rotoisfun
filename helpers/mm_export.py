@@ -10,6 +10,8 @@ import tempfile
 
 import numpy as np
 
+import mm_materialx
+
 # Right-handed world and camera both change from X right / Y down / Z forward
 # to X right / Y up / -Z forward. USD uses row vectors, Blender uses columns.
 _CV = np.diag([1.0, -1.0, -1.0, 1.0])
@@ -121,12 +123,16 @@ def _array(stream, array, fmt):
     stream.write("]")
 
 
-def _material(stream, mesh):
+def _material(stream, mesh, materialx=False):
     name = mesh["name"]
     base = f"/Matchmove/Looks/Mat_{name}"
     stream.write(f"""        def Material "Mat_{name}"
         {{
             token outputs:surface.connect = <{base}/Surface.outputs:surface>
+""")
+    if materialx:
+        mm_materialx.write_usd(stream, base, mesh["texture"])
+    stream.write(f"""\
             def Shader "Surface"
             {{
                 uniform token info:id = "UsdPreviewSurface"
@@ -154,7 +160,7 @@ def _material(stream, mesh):
 """)
 
 
-def _usd(root, c, meshes):
+def _usd(root, c, meshes, materialx=False):
     with (root / "scene.usda").open("w", encoding="utf-8") as s:
         s.write(f"""#usda 1.0
 (
@@ -195,7 +201,7 @@ def Xform "Matchmove"
         s.write('    }\n    def Scope "Looks"\n    {\n')
         for mesh in meshes:
             if mesh["texture"]:
-                _material(s, mesh)
+                _material(s, mesh, materialx)
         s.write('    }\n    def Xform "Geometry"\n    {\n')
         for m in meshes:
             name = m["name"]
@@ -437,19 +443,26 @@ def export(root, poses, K, width, height, first, fps, meshes, *, formats, blende
     c = _camera(poses, K, width, height, first, fps, sensor_width)
     meshes = list(_checked(root, meshes, len(poses)))
     requested = set(formats)
-    supported = {"usd", "obj", "nk", "houdini", "blender", "blend", "abc"}
+    supported = {"usd", "obj", "nk", "houdini", "blender", "blend", "abc", "materialx"}
     if not requested <= supported:
         raise ValueError("Unknown format: " + ", ".join(sorted(requested - supported)))
+    materialx = "materialx" in requested
+    if materialx and not any(m["texture"] for m in meshes):
+        raise ValueError("MaterialX export needs reconstructed textured geometry")
     native = requested & {"abc", "blend"}
     if native and not (blender and Path(blender).is_absolute() and Path(blender).is_file()):
         raise ValueError(
             "Native .blend and .abc exports require an operator-configured Blender executable"
         )
     files = {}
-    if requested & {"usd", "houdini"}:
+    if requested & {"usd", "houdini", "materialx"}:
         emit("Writing USD scene")
-        _usd(root, c, meshes)
+        _usd(root, c, meshes, materialx)
         files["usd"] = "scene.usda"
+    if materialx:
+        emit("Writing MaterialX looks")
+        mm_materialx.write_document(root / "looks.mtlx", meshes)
+        files["materialx"] = "looks.mtlx"
     if "houdini" in requested:
         (root / "scene_houdini.py").write_text(_HOUDINI, encoding="utf-8")
         files["houdini"] = "scene_houdini.py"

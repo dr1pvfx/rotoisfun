@@ -756,13 +756,14 @@ impl Run for Assist {
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
-    /// workflow, color, depth, matchmove, hdri, denoise, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools
+    /// workflow, hardware, color, depth, matchmove, hdri, denoise, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools
     section: Option<String>,
 }
 impl Run for Guide {
     fn run(self) -> Result<Value> {
         let section = self.section.as_deref().unwrap_or("workflow");
         let text = match section {
+            "hardware" => include_str!("../docs/hardware.md"),
             "resolve" => include_str!("../docs/resolve.md"),
             "hdri" => include_str!("../docs/hdri.md"),
             "matchmove" => include_str!("../docs/matchmove.md"),
@@ -784,7 +785,7 @@ impl Run for Guide {
             "surface" => include_str!("../docs/surface.md"),
             "tools" => include_str!("../skills/rotoisfun/references/tools.md"),
             _ => bail!(
-                "choose workflow, color, depth, matchmove, hdri, denoise, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools"
+                "choose workflow, hardware, color, depth, matchmove, hdri, denoise, grading, grade-beauty, resolve, shot-planning, practice, tracking, matte-qc, solve, evidence, review-gif, fusion, refinement, surface or tools"
             ),
         };
         Ok(json!({"section":section,"markdown":text}))
