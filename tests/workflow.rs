@@ -561,6 +561,11 @@ fn native_mcp_stdio_roundtrip() {
     invalid["output"] = json!("../bad-refinement");
     send(request(41, "refine", invalid));
     assert!(read().to_string().contains("outside MCP root"));
+    let hardware = cli(dir.path(), &["guide", "hardware"]);
+    assert_eq!(hardware["section"], "hardware");
+    assert_eq!(hardware["markdown"], include_str!("../docs/hardware.md"));
+    send(request(42, "guide", json!({"section":"hardware"})));
+    assert_eq!(read()["result"]["structuredContent"], hardware);
     drop(input);
     assert!(child.wait().unwrap().success());
 }
