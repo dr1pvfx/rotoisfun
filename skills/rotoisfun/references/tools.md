@@ -2,6 +2,10 @@
 
 Use native MCP tools when present. Otherwise use the same subcommands through the local `rotoisfun` executable. MCP paths are relative to its configured root, CLI paths to the current directory. CLI success returns JSON, errors go to stderr with nonzero status. Run `rotoisfun schema edits` for all operations or `rotoisfun schema project` for the file format.
 
+## Restore soft tracking detail
+
+For motion blur or shallow focus, see [plate deblurring](../../../docs/plate-deblur.md) in the source checkout. Compare a short, local RGB16 pass with the original at speed. Use the restored sequence for a separate working project and verify edges against the plate. Keep the original for final coverage and picture delivery.
+
 ## Assess and plan
 
 ```sh

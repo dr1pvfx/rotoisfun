@@ -100,6 +100,10 @@ The smoke test checks actual stdio MCP with seven synthetic frames and known Z. 
 
 On macOS, check stderr for duplicate AVFoundation classes when combining PyAV from Depth Pro 2 with OpenCV from beauty or motion filtering. Some wheels bundle different FFmpeg libraries. If this occurs, use compatible builds or separate the passes. Generate the Z sequence first, then supply that master as `depth_source` to the beauty job in its own environment. Check frame numbering and leave `depth_strength` at zero on the second pass to preserve the processed Z.
 
+## Restore a blurred plate
+
+Use [plate deblurring](../../docs/plate-deblur.md) for the offline Python workflow. Run `python -m plate_deblur run --help` in the checkout. Verify with `python -m unittest discover -s plate_deblur` and [the real model smoke](scripts/smoke_plate_deblur.py). Keep the original plate separate, compare motion and defocus passes on a short interval, and inspect text, edges and flicker before using the restored views for tracking.
+
 ## Choose the smallest change
 
 | Request | Start here |
